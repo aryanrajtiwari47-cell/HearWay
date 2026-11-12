@@ -8,6 +8,8 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from phase2_v2v_and_imu_router import phase2_router
+
 API_KEY_EXPECTED = os.getenv("HEARWAY_API_KEY", "hw_live_cu_dti_2026_secret_key_99x")
 DB_FILE_PATH = os.path.join(os.path.dirname(__file__), "hearway_server.db")
 
@@ -24,6 +26,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(phase2_router)
 
 
 # =====================================================================
