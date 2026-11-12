@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer Metallic/Blue Shield Glow -->
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M54,8 L90,22 C90,56 76,82 54,98 C32,82 18,56 18,22 Z" />
+
+    <!-- Inner Dark Navy Shield Core -->
+    <path
+        android:fillColor="#0B132B"
+        android:pathData="M54,14 L84,26 C84,54 72,77 54,91 C36,77 24,54 24,26 Z" />
+
+    <!-- Highway S-Curve Left Edge -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round"
+        android:pathData="M42,78 C36,62 64,50 56,28" />
+
+    <!-- Highway S-Curve Right Edge -->
+    <path
+        android:strokeColor="#60A5FA"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round"
+        android:pathData="M56,82 C50,64 76,52 66,28" />
+
+    <!-- Center Dashed Highway Line -->
+    <path
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M49,76 C44,62 70,51 61,30" />
+</vector>
