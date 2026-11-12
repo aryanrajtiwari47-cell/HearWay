@@ -1,6 +1,11 @@
 package com.quantamspark.hearway.ui.viewmodel
 
 import androidx.compose.ui.graphics.Color
+import com.quantamspark.hearway.core.navigation.ComputedHighwayRoute
+import com.quantamspark.hearway.core.navigation.HearWayRoutingAndSearchEngine
+import com.quantamspark.hearway.core.navigation.PlaceSearchResult
+import com.quantamspark.hearway.core.navigation.RouteCongestionLevel
+import com.quantamspark.hearway.core.sensors.WeatherCorridorRisk
 import com.quantamspark.hearway.ui.EvaluatedHazardUiModel
 import com.quantamspark.hearway.ui.HearWayMapLayerMode
 
@@ -44,50 +49,51 @@ enum class V2vBehaviorType(
 }
 
 enum class DmsDriverStatus(val label: String, val isWarning: Boolean) {
-    ATTENTIVE("DMS: Eyes on Road", false),
+    ATTENTIVE("DMS: Eyes on Road (EAR 0.31)", false),
     YAWN_FATIGUE("DMS: Fatigue / Yawn Detected", true),
-    MICROSLEEP_CRITICAL("DMS: Micro-Sleep Alert! Pull Over", true)
+    MICROSLEEP_CRITICAL("DMS: Micro-Sleep! Pull Over", true)
 }
-
-data class CorridorRoutePreset(
-    val id: String,
-    val originName: String,
-    val destinationName: String,
-    val highwayCode: String,
-    val nextTownBanner: String,
-    val distanceKm: String,
-    val etaMinutes: Int,
-    val waypoints: List<Pair<Double, Double>>
-)
 
 data class HearWayUiState(
     val stage: NavigationStage = NavigationStage.ROUTE_PREVIEW_PRECACHE,
 
-    // Vehicle Telemetry (Strictly guarded against 0.0, 0.0 Null Island)
+    // Road-Snapped Vehicle Telemetry (Guarded against 0.0, 0.0)
     val carLat: Double = 30.6731,
     val carLon: Double = 76.8124,
     val speedKmh: Float = 0f,
-    val bearingDegrees: Float = 285f,
+    val bearingDegrees: Float = 295f,
     val isHardwareGpsLocked: Boolean = false,
     val isAutoDriveDemoRunning: Boolean = false,
     val activeGeofenceMeters: Double = 150.0,
 
-    // Selected Route & Pre-Cache State
-    val selectedRoute: CorridorRoutePreset = DEFAULT_NH5_ROUTE,
+    // Phase 1: Interactive Search & Turn-by-Turn OSRM Routing
+    val isSearchSheetExpanded: Boolean = false,
+    val searchQuery: String = "",
+    val searchSuggestions: List<PlaceSearchResult> = HearWayRoutingAndSearchEngine.INDIAN_HIGHWAY_PRESETS,
+    val isComputingRoute: Boolean = false,
+    val activeRoute: ComputedHighwayRoute = DEFAULT_INITIAL_ROUTE,
+    val nextTurnInstruction: String = "Continue straight on NH-5 towards Kharar & Gharuan",
+    val distanceToNextTurnMeters: Int = 420,
+    val remainingDistanceKm: String = "14.2 km",
+    val remainingEtaMinutes: Int = 18,
+    val isOffRouteRerouting: Boolean = false,
+
+    // Corridor Pre-Cache & Phase 2 Weather / IMU Telemetry
     val isCorridorPreCached: Boolean = true,
     val preCacheProgress: Float = 1.0f,
-    val weatherConditionLabel: String = "Clear • Dry Tarmac",
+    val weatherRisk: WeatherCorridorRisk = WeatherCorridorRisk(),
+    val liveVerticalGForce: Float = 1.0f,
+    val lastAutoDetectedJoltBanner: String? = null,
 
     // Map & Camera Controls
     val mapLayerMode: HearWayMapLayerMode = HearWayMapLayerMode.STANDARD_VECTOR,
     val showLayerMenu: Boolean = false,
     val recenterTrigger: Int = 0,
 
-    // Hazards & Crowd Consensus
+    // Hazards & 4-Pillar Crowd Consensus
     val evaluatedHazards: List<EvaluatedHazardUiModel> = emptyList(),
     val nearestHazard: EvaluatedHazardUiModel? = null,
     val activeCriticalAlertHazard: EvaluatedHazardUiModel? = null,
-    val selectedDetailHazard: EvaluatedHazardUiModel? = null,
     val showReportBottomSheet: Boolean = false,
     val pendingReportLat: Double = 30.6731,
     val pendingReportLon: Double = 76.8124,
@@ -102,16 +108,13 @@ data class HearWayUiState(
     val forceOfflineSqliteMode: Boolean = false
 ) {
     companion object {
-        // Real road-aligned waypoints along NH-5 (Mohali/Chandigarh -> Kharar -> Gharuan)
-        val DEFAULT_NH5_ROUTE = CorridorRoutePreset(
-            id = "NH5_CHD_LDH",
+        val DEFAULT_INITIAL_ROUTE = ComputedHighwayRoute(
             originName = "Chandigarh (NH-5 Corridor)",
             destinationName = "Ludhiana via Kharar & Gharuan",
-            highwayCode = "NH-5",
-            nextTownBanner = "Towards Kharar / Gharuan • 4.2 km",
-            distanceKm = "14.2 km",
-            etaMinutes = 18,
-            waypoints = listOf(
+            primaryHighwayCode = "NH-5",
+            totalDistanceMeters = 14200.0,
+            totalDurationSeconds = 1080.0,
+            polylineCoordinates = listOf(
                 Pair(30.6731, 76.8124),
                 Pair(30.6785, 76.7980),
                 Pair(30.6860, 76.7810),
@@ -121,7 +124,9 @@ data class HearWayUiState(
                 Pair(30.7365, 76.6920),
                 Pair(30.7510, 76.6680),
                 Pair(30.7680, 76.6450)
-            )
+            ),
+            steps = emptyList(),
+            congestionLevel = RouteCongestionLevel.CLEAR_FLOW
         )
     }
 }

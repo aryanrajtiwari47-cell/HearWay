@@ -22,16 +22,18 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.quantamspark.hearway.core.data.local.HazardEntity
+import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
 import org.maplibre.android.MapLibre
 import org.maplibre.android.annotations.IconFactory
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
+import org.maplibre.android.annotations.Polygon
 import org.maplibre.android.annotations.PolygonOptions
+import org.maplibre.android.annotations.Polyline
 import org.maplibre.android.annotations.PolylineOptions
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
-import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import kotlin.math.abs
@@ -50,8 +52,8 @@ enum class HearWayMapLayerMode(
         displayName = "Standard Highway Vector",
         badgeLabel = "Standard",
         styleJsonOrUrl = "https://tiles.openfreemap.org/styles/bright",
-        defaultPitch = 38.0,
-        defaultZoom = 14.5
+        defaultPitch = 48.0,
+        defaultZoom = 15.2
     ),
     SATELLITE_HYBRID(
         displayName = "Satellite Aerial View",
@@ -79,8 +81,8 @@ enum class HearWayMapLayerMode(
               ]
             }
         """.trimIndent(),
-        defaultPitch = 45.0,
-        defaultZoom = 15.2
+        defaultPitch = 50.0,
+        defaultZoom = 15.5
     ),
     STATUE_3D_LANDMARK(
         displayName = "3D Landmarks & Buildings",
@@ -93,8 +95,8 @@ enum class HearWayMapLayerMode(
         displayName = "Night-Safe Dark Cockpit",
         badgeLabel = "Night OLED",
         styleJsonOrUrl = "https://tiles.openfreemap.org/styles/dark",
-        defaultPitch = 42.0,
-        defaultZoom = 14.8
+        defaultPitch = 48.0,
+        defaultZoom = 15.2
     )
 }
 
@@ -130,6 +132,8 @@ data class EvaluatedHazardUiModel(
     val tier: AnomalyThreatTier,
     val cleanTitle: String,
     val locationSubtitle: String,
+    val trustConfidencePercent: Int,
+    val trustSummaryLabel: String,
     val triggersFullScreenAlert: Boolean
 )
 
@@ -159,6 +163,12 @@ object ThreatLevelClassifier {
             else -> entity.hazardType.replace("_", " ")
         }
 
+        val trustBreakdown = ZeroTouchAnomalyAndV2vEngine.computeFourPillarConfidence(
+            confirmationsCount = entity.confirmationsCount,
+            isDevOrOsmVerified = entity.isVerified,
+            imuJoltPings = if (tier == AnomalyThreatTier.RED_CRITICAL) 3 else 2
+        )
+
         val shouldAlert = tier == AnomalyThreatTier.RED_CRITICAL &&
             distanceMeters <= (activeGeofenceMeters * 0.65).coerceAtLeast(95.0)
 
@@ -168,6 +178,8 @@ object ThreatLevelClassifier {
             tier = tier,
             cleanTitle = cleanTitle,
             locationSubtitle = "${entity.highwayCode} • ${entity.description}",
+            trustConfidencePercent = trustBreakdown.totalConfidencePercent,
+            trustSummaryLabel = trustBreakdown.summaryLabel,
             triggersFullScreenAlert = shouldAlert
         )
     }
@@ -183,7 +195,6 @@ fun HearWayLiveMapCanvas(
     routeWaypoints: List<Pair<Double, Double>> = emptyList(),
     mapLayerMode: HearWayMapLayerMode,
     recenterTrigger: Int,
-    isDrivingCockpit: Boolean = false,
     onHazardPinClicked: (EvaluatedHazardUiModel) -> Unit,
     onMapLongClickToFlag: (Double, Double) -> Unit,
     modifier: Modifier = Modifier
@@ -199,9 +210,14 @@ fun HearWayLiveMapCanvas(
     val mapView = remember { MapView(context) }
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
     var appliedLayerMode by remember { mutableStateOf<HearWayMapLayerMode?>(null) }
+
+    // Persistent references so we don't call map.clear() on every GPS frame (zero flicker!)
+    var carMarkerRef by remember { mutableStateOf<Marker?>(null) }
+    var radarPolygonRef by remember { mutableStateOf<Polygon?>(null) }
+    var routePolylineRef by remember { mutableStateOf<Polyline?>(null) }
+    val hazardMarkersList = remember { mutableListOf<Marker>() }
     val markerToHazardMap = remember { mutableMapOf<Long, EvaluatedHazardUiModel>() }
 
-    // Safe coordinate fallback so camera NEVER jumps to (0.0, 0.0) off Africa
     val safeLat = if (abs(carLat) < 0.001 && abs(carLon) < 0.001) 30.6731 else carLat
     val safeLon = if (abs(carLat) < 0.001 && abs(carLon) < 0.001) 76.8124 else carLon
 
@@ -226,105 +242,90 @@ fun HearWayLiveMapCanvas(
         val map = mapInstance ?: return@LaunchedEffect
         if (appliedLayerMode != mapLayerMode) {
             appliedLayerMode = mapLayerMode
-            val rawStyle = mapLayerMode.styleJsonOrUrl
-            map.setStyle(rawStyle)
+            map.setStyle(mapLayerMode.styleJsonOrUrl)
             val camPos = CameraPosition.Builder()
                 .target(LatLng(safeLat, safeLon))
                 .zoom(mapLayerMode.defaultZoom)
                 .tilt(mapLayerMode.defaultPitch)
                 .bearing(carBearing.toDouble())
                 .build()
-            map.animateCamera(CameraUpdateFactory.newCameraPosition(camPos), 750)
+            map.animateCamera(CameraUpdateFactory.newCameraPosition(camPos), 650)
         }
     }
 
-    LaunchedEffect(mapInstance, recenterTrigger) {
+    // Smoothly update Route Polyline only when the route changes
+    LaunchedEffect(mapInstance, routeWaypoints) {
         val map = mapInstance ?: return@LaunchedEffect
-        val camPos = CameraPosition.Builder()
-            .target(LatLng(safeLat, safeLon))
-            .zoom(mapLayerMode.defaultZoom)
-            .tilt(mapLayerMode.defaultPitch)
-            .bearing(carBearing.toDouble())
-            .build()
-        map.animateCamera(CameraUpdateFactory.newCameraPosition(camPos), 650)
-    }
-
-    // 1. Auto-fit complete route bounds in Preview Stage
-    LaunchedEffect(mapInstance, isDrivingCockpit, routeWaypoints) {
-        val map = mapInstance ?: return@LaunchedEffect
-        if (!isDrivingCockpit && routeWaypoints.size >= 2) {
-            val valid = routeWaypoints.filter { !(abs(it.first) < 0.001 && abs(it.second) < 0.001) }
-            if (valid.size >= 2) {
-                val boundsBuilder = LatLngBounds.Builder()
-                valid.forEach { boundsBuilder.include(LatLng(it.first, it.second)) }
-                try {
-                    map.animateCamera(CameraUpdateFactory.newLatLngBounds(boundsBuilder.build(), 160), 800)
-                } catch (_: Exception) {}
-            }
-        }
-    }
-
-    // 2. Smooth turn-by-turn vehicle tracking in Cockpit Stage
-    LaunchedEffect(mapInstance, safeLat, safeLon, carBearing, isDrivingCockpit) {
-        val map = mapInstance ?: return@LaunchedEffect
-        if (isDrivingCockpit) {
-            val camPos = CameraPosition.Builder()
-                .target(LatLng(safeLat, safeLon))
-                .zoom(mapLayerMode.defaultZoom)
-                .tilt(mapLayerMode.defaultPitch)
-                .bearing(carBearing.toDouble())
-                .build()
-            map.animateCamera(CameraUpdateFactory.newCameraPosition(camPos), 450)
-        }
-    }
-
-    LaunchedEffect(mapInstance, safeLat, safeLon, activeGeofenceMeters, evaluatedHazards, routeWaypoints) {
-        val map = mapInstance ?: return@LaunchedEffect
-        map.clear()
-        markerToHazardMap.clear()
-
-        val iconFactory = IconFactory.getInstance(context)
-
-        // 1. Draw Road-Aligned NH-5 Route Polyline (Never straight lines to Africa!)
+        routePolylineRef?.let { map.removePolyline(it) }
         if (routeWaypoints.size >= 2) {
             val validLatLngs = routeWaypoints
                 .filter { !(abs(it.first) < 0.001 && abs(it.second) < 0.001) }
                 .map { LatLng(it.first, it.second) }
 
             if (validLatLngs.size >= 2) {
-                map.addPolyline(
+                routePolylineRef = map.addPolyline(
                     PolylineOptions()
                         .addAll(validLatLngs)
                         .color(AndroidColor.parseColor("#2563EB"))
-                        .width(6.5f)
+                        .width(7.5f)
                 )
             }
         }
+    }
 
-        // 2. Draw Subtle Speed-Adaptive Radar Ring around Car
-        val radarPolygon = buildGeofenceCircleLatLngs(
-            centerLat = safeLat,
-            centerLon = safeLon,
-            radiusMeters = activeGeofenceMeters
-        )
-        map.addPolygon(
+    // Smoothly update Car Marker & Radar Ring in-place (60 FPS no-flicker movement)
+    LaunchedEffect(mapInstance, safeLat, safeLon, activeGeofenceMeters) {
+        val map = mapInstance ?: return@LaunchedEffect
+        val iconFactory = IconFactory.getInstance(context)
+        val currentPos = LatLng(safeLat, safeLon)
+
+        if (carMarkerRef == null) {
+            val carBitmap = createCarChevronBitmap()
+            carMarkerRef = map.addMarker(
+                MarkerOptions()
+                    .position(currentPos)
+                    .icon(iconFactory.fromBitmap(carBitmap))
+                    .title("Your Vehicle")
+            )
+        } else {
+            carMarkerRef?.position = currentPos
+        }
+
+        radarPolygonRef?.let { map.removePolygon(it) }
+        val radarPts = buildGeofenceCircleLatLngs(safeLat, safeLon, activeGeofenceMeters)
+        radarPolygonRef = map.addPolygon(
             PolygonOptions()
-                .addAll(radarPolygon)
-                .fillColor(AndroidColor.argb(26, 37, 99, 235))
-                .strokeColor(AndroidColor.argb(120, 37, 99, 235))
+                .addAll(radarPts)
+                .fillColor(AndroidColor.argb(24, 37, 99, 235))
+                .strokeColor(AndroidColor.argb(115, 37, 99, 235))
         )
+    }
 
-        // 3. Draw Vehicle Navigation Chevron
-        val carBitmap = createCarChevronBitmap()
-        map.addMarker(
-            MarkerOptions()
-                .position(LatLng(safeLat, safeLon))
-                .icon(iconFactory.fromBitmap(carBitmap))
-                .title("Your Vehicle")
-        )
+    // Follow-Car Camera Interpolation
+    LaunchedEffect(mapInstance, recenterTrigger) {
+        val map = mapInstance ?: return@LaunchedEffect
+        if (recenterTrigger > 0) {
+            val camPos = CameraPosition.Builder()
+                .target(LatLng(safeLat, safeLon))
+                .zoom(mapLayerMode.defaultZoom)
+                .tilt(mapLayerMode.defaultPitch)
+                .bearing(carBearing.toDouble())
+                .build()
+            map.easeCamera(CameraUpdateFactory.newCameraPosition(camPos), 250)
+        }
+    }
 
-        // 4. Draw Hazard Pins (ONLY the single nearest hazard gets the expanded distance pill!)
+    // Update Hazard Pins only when hazard list or nearest pin distance changes
+    val nearestDistRounded = evaluatedHazards.firstOrNull()?.distanceMeters?.roundToInt() ?: -1
+    LaunchedEffect(mapInstance, evaluatedHazards.size, nearestDistRounded) {
+        val map = mapInstance ?: return@LaunchedEffect
+        hazardMarkersList.forEach { map.removeMarker(it) }
+        hazardMarkersList.clear()
+        markerToHazardMap.clear()
+
+        val iconFactory = IconFactory.getInstance(context)
         val nearestId = evaluatedHazards.firstOrNull()?.entity?.hazardId
+
         evaluatedHazards.forEach { hazard ->
             val showExpandedPill = hazard.entity.hazardId == nearestId
             val pinBitmap = createHazardPinBitmap(
@@ -333,11 +334,12 @@ fun HearWayLiveMapCanvas(
                 distanceText = "${hazard.distanceMeters.roundToInt()} m ahead",
                 showExpandedPill = showExpandedPill
             )
-            val marker: Marker = map.addMarker(
+            val marker = map.addMarker(
                 MarkerOptions()
                     .position(LatLng(hazard.entity.latitude, hazard.entity.longitude))
                     .icon(iconFactory.fromBitmap(pinBitmap))
             )
+            hazardMarkersList.add(marker)
             markerToHazardMap[marker.id] = hazard
         }
     }
@@ -352,13 +354,13 @@ fun HearWayLiveMapCanvas(
                     map.uiSettings.isLogoEnabled = false
                     map.uiSettings.isAttributionEnabled = false
 
-                    // Immediately initiate style loading
                     map.setStyle(mapLayerMode.styleJsonOrUrl)
 
                     val initialCam = CameraPosition.Builder()
                         .target(LatLng(safeLat, safeLon))
                         .zoom(mapLayerMode.defaultZoom)
                         .tilt(mapLayerMode.defaultPitch)
+                        .bearing(carBearing.toDouble())
                         .build()
                     map.moveCamera(CameraUpdateFactory.newCameraPosition(initialCam))
 
@@ -445,7 +447,6 @@ private fun createHazardPinBitmap(
     showExpandedPill: Boolean
 ): Bitmap {
     if (!showExpandedPill) {
-        // Compact, zero-clutter pin for secondary hazards along the route
         val size = 76
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -474,7 +475,6 @@ private fun createHazardPinBitmap(
         return bmp
     }
 
-    // Google Maps-style floating callout pill ONLY for the #1 nearest hazard
     val width = 440
     val height = 104
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)

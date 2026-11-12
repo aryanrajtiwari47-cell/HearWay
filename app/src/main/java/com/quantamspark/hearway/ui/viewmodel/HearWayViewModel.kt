@@ -8,6 +8,9 @@ import com.quantamspark.hearway.core.data.local.HazardEntity
 import com.quantamspark.hearway.core.location.HaversineEngine
 import com.quantamspark.hearway.core.location.LocationTelemetryBus
 import com.quantamspark.hearway.core.location.SpeedGeofenceEngine
+import com.quantamspark.hearway.core.navigation.HearWayRoutingAndSearchEngine
+import com.quantamspark.hearway.core.navigation.PlaceSearchResult
+import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
 import com.quantamspark.hearway.ui.AnomalyThreatTier
 import com.quantamspark.hearway.ui.HearWayMapLayerMode
 import com.quantamspark.hearway.ui.ThreatLevelClassifier
@@ -24,7 +27,9 @@ import kotlin.math.roundToInt
 
 class HearWayViewModel(
     private val repository: CorridorCacheRepository,
-    private val voiceAlertManager: VoiceAlertManager
+    private val voiceAlertManager: VoiceAlertManager,
+    private val routingEngine: HearWayRoutingAndSearchEngine,
+    private val zeroTouchEngine: ZeroTouchAnomalyAndV2vEngine
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HearWayUiState())
@@ -34,22 +39,31 @@ class HearWayViewModel(
     private var dismissedHazardId: String? = null
     private var lastSpokenHazardId: String? = null
     private var autoDriveJob: Job? = null
+    private var searchDebounceJob: Job? = null
 
     init {
+        zeroTouchEngine.startPassiveMonitoring()
         observeRepositoryHazards()
         observeLiveHardwareGps()
+        observePassiveImuJolts()
         seedCleanSpacedNh5Corridor()
+        loadInitialRouteAndWeather()
     }
 
     private fun isValidCoordinate(lat: Double, lon: Double): Boolean {
-        // Hard guard against (0.0, 0.0) Null Island off Africa
         if (abs(lat) < 0.001 && abs(lon) < 0.001) return false
         return lat in -90.0..90.0 && lon in -180.0..180.0
     }
 
+    private fun loadInitialRouteAndWeather() {
+        viewModelScope.launch {
+            val defaultDest = HearWayRoutingAndSearchEngine.INDIAN_HIGHWAY_PRESETS.first()
+            selectDestinationAndPreCache(defaultDest)
+        }
+    }
+
     /**
-     * Seeds 4 well-spaced hazards (>1.5 km apart) strictly along the NH-5 highway
-     * so pins never stack on top of each other at Chandigarh Airport.
+     * Seeds 4 well-spaced hazards (>1.5 km apart) along the route with 4-Pillar Trust metadata.
      */
     fun seedCleanSpacedNh5Corridor() {
         viewModelScope.launch {
@@ -58,22 +72,22 @@ class HearWayViewModel(
                 Triple(
                     30.6785 to 76.7980,
                     "UNMARKED_SPEED_BREAKER" to "CRITICAL",
-                    "94% Confidence • 3 IMU Jolts + 5 Drivers (NH-5 Flyover Approach)"
+                    "94% Trust • 3 IMU Jolts (>2.1g) + 5 Driver Votes (NH-5 Flyover)"
                 ),
                 Triple(
                     30.6955 to 76.7620,
                     "LANE_DIVERSION" to "HIGH",
-                    "86% Confidence • OSM Construction + Ghost-Braking Cluster"
+                    "86% Trust • OSM Overpass Construction + Ghost-Braking Cluster"
                 ),
                 Triple(
                     30.7220 to 76.7180,
                     "SEVERE_POTHOLE" to "CRITICAL",
-                    "91% Confidence • 4 Vertical Z-Axis Suspension Jolts (>1.9g)"
+                    "91% Trust • 4 Vertical Z-Axis Suspension Jolts + Voice Tag: Left Lane"
                 ),
                 Triple(
                     30.7510 to 76.6680,
                     "ROAD_DEBRIS" to "MODERATE",
-                    "78% Confidence • Community Voice Tag: Left Lane Near Gharuan"
+                    "78% Trust • Community Voice Tag Near Gharuan Bus Stand"
                 )
             )
 
@@ -102,26 +116,161 @@ class HearWayViewModel(
     private fun observeLiveHardwareGps() {
         viewModelScope.launch {
             LocationTelemetryBus.telemetry.collectLatest { telemetry ->
-                // Ignore hardware GPS while indoor Auto-Drive Demo is actively gliding
                 if (_uiState.value.isAutoDriveDemoRunning) return@collectLatest
 
                 if (telemetry.isTrustedReading &&
                     isValidCoordinate(telemetry.latitude, telemetry.longitude)
                 ) {
-                    val dynamicRadius = SpeedGeofenceEngine.calculateDynamicRadiusMeters(telemetry.speedKmh)
+                    val state = _uiState.value
+                    val snapped = routingEngine.snapLocationToRoute(
+                        rawLat = telemetry.latitude,
+                        rawLon = telemetry.longitude,
+                        rawBearing = telemetry.bearingDegrees,
+                        route = state.activeRoute
+                    )
+
+                    val baseRadius = SpeedGeofenceEngine.calculateDynamicRadiusMeters(telemetry.speedKmh)
+                    val weatherAdjustedRadius = baseRadius * state.weatherRisk.radarMultiplier
+
+                    zeroTouchEngine.updateVehicleContext(
+                        lat = snapped.snappedLat,
+                        lon = snapped.snappedLon,
+                        speedKmh = telemetry.speedKmh
+                    )
+
                     _uiState.update {
                         it.copy(
-                            carLat = telemetry.latitude,
-                            carLon = telemetry.longitude,
+                            carLat = snapped.snappedLat,
+                            carLon = snapped.snappedLon,
                             speedKmh = telemetry.speedKmh,
-                            bearingDegrees = telemetry.bearingDegrees,
+                            bearingDegrees = snapped.snappedBearing,
                             isHardwareGpsLocked = telemetry.isLiveHardwareFix,
-                            activeGeofenceMeters = dynamicRadius
+                            activeGeofenceMeters = weatherAdjustedRadius,
+                            nextTurnInstruction = snapped.currentStep?.instructionText
+                                ?: "Continue along ${it.activeRoute.primaryHighwayCode}",
+                            distanceToNextTurnMeters = snapped.distanceToNextTurnMeters.roundToInt(),
+                            remainingDistanceKm = String.format(
+                                "%.1f km",
+                                snapped.remainingRouteDistanceMeters / 1000.0
+                            ),
+                            remainingEtaMinutes = snapped.remainingEtaMinutes,
+                            isOffRouteRerouting = snapped.isOffRoute
                         )
                     }
                     recalculateSpatialThreatRadar()
                 }
             }
+        }
+    }
+
+    /**
+     * Observes Phase 2 Zero-Touch IMU suspension jolts (>1.8g) and automatically logs them.
+     */
+    private fun observePassiveImuJolts() {
+        viewModelScope.launch {
+            zeroTouchEngine.liveVerticalGForce.collectLatest { gForce ->
+                _uiState.update { it.copy(liveVerticalGForce = gForce) }
+            }
+        }
+        viewModelScope.launch {
+            zeroTouchEngine.joltEvents.collectLatest { jolt ->
+                val bannerMsg = String.format(
+                    "Zero-Touch IMU: %.2fg Impact Logged (%s)",
+                    jolt.peakGForce,
+                    jolt.inferredHazardType.replace("_", " ")
+                )
+                _uiState.update { it.copy(lastAutoDetectedJoltBanner = bannerMsg) }
+
+                repository.flagRealLifeOrCommunityHazard(
+                    latitude = jolt.latitude,
+                    longitude = jolt.longitude,
+                    hazardType = jolt.inferredHazardType,
+                    severity = if (jolt.peakGForce >= 2.1f) "CRITICAL" else "HIGH",
+                    description = String.format(
+                        "88%% Trust • Passive IMU %.2fg Z-Axis Jolt at %d km/h",
+                        jolt.peakGForce,
+                        jolt.speedKmhAtImpact.roundToInt()
+                    ),
+                    isDeveloperPersonalPreference = true
+                )
+
+                if (_uiState.value.audioAlertsEnabled) {
+                    voiceAlertManager.speakHazardAlert(
+                        hazardId = "IMU_${jolt.timestampMillis}",
+                        hazardType = "Heavy suspension bump logged automatically for fellow drivers",
+                        distanceMeters = 0,
+                        isCritical = false
+                    )
+                }
+
+                delay(4500L)
+                _uiState.update { it.copy(lastAutoDetectedJoltBanner = null) }
+            }
+        }
+    }
+
+    fun toggleSearchSheet(expanded: Boolean) {
+        _uiState.update { it.copy(isSearchSheetExpanded = expanded) }
+    }
+
+    fun onSearchQueryChanged(newQuery: String) {
+        _uiState.update { it.copy(searchQuery = newQuery) }
+        searchDebounceJob?.cancel()
+        searchDebounceJob = viewModelScope.launch {
+            delay(220L)
+            val results = routingEngine.searchDestinations(
+                query = newQuery,
+                biasLat = _uiState.value.carLat,
+                biasLon = _uiState.value.carLon
+            )
+            _uiState.update { it.copy(searchSuggestions = results) }
+        }
+    }
+
+    /**
+     * Computes road-snapped OSRM route to the chosen destination and pre-caches the 500m corridor.
+     */
+    fun selectDestinationAndPreCache(dest: PlaceSearchResult) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isSearchSheetExpanded = false,
+                    isComputingRoute = true,
+                    isCorridorPreCached = false,
+                    preCacheProgress = 0.25f
+                )
+            }
+
+            val startLat = _uiState.value.carLat
+            val startLon = _uiState.value.carLon
+
+            val computedRoute = routingEngine.computeRoadSnappedRoute(
+                startLat = startLat,
+                startLon = startLon,
+                dest = dest
+            )
+            _uiState.update { it.copy(preCacheProgress = 0.65f) }
+
+            val weather = zeroTouchEngine.fetchCorridorWeatherRisk(dest.latitude, dest.longitude)
+            repository.sync500mRouteCorridor(startLat, startLon)
+
+            val firstStep = computedRoute.steps.firstOrNull()
+            _uiState.update {
+                it.copy(
+                    activeRoute = computedRoute,
+                    isComputingRoute = false,
+                    isCorridorPreCached = true,
+                    preCacheProgress = 1.0f,
+                    weatherRisk = weather,
+                    nextTurnInstruction = firstStep?.instructionText
+                        ?: "Continue along ${computedRoute.primaryHighwayCode}",
+                    distanceToNextTurnMeters = firstStep?.distanceMeters?.roundToInt() ?: 450,
+                    remainingDistanceKm = computedRoute.formattedDistanceKm,
+                    remainingEtaMinutes = computedRoute.formattedEtaMinutes,
+                    recenterTrigger = it.recenterTrigger + 1
+                )
+            }
+            recalculateSpatialThreatRadar()
         }
     }
 
@@ -135,14 +284,13 @@ class HearWayViewModel(
                 lat2 = entity.latitude,
                 lon2 = entity.longitude
             )
-            // Never show pins more than 30km away (eliminates multi-thousand km bugs)
-            if (distance > 30_000.0) return@mapNotNull null
+            if (distance > 35_000.0) return@mapNotNull null
             ThreatLevelClassifier.classify(entity, distance, state.activeGeofenceMeters)
         }.sortedBy { it.distanceMeters }
 
         val nearest = evaluated.firstOrNull()
         val criticalAlert = evaluated.firstOrNull {
-            it.distanceMeters <= 120.0 &&
+            it.distanceMeters <= 125.0 &&
                 it.tier == AnomalyThreatTier.RED_CRITICAL &&
                 it.entity.hazardId != dismissedHazardId
         }
@@ -155,7 +303,6 @@ class HearWayViewModel(
             )
         }
 
-        // Trigger Audio-First TTS if entering critical or caution zone
         if (state.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT && state.audioAlertsEnabled) {
             if (criticalAlert != null && criticalAlert.entity.hazardId != lastSpokenHazardId) {
                 lastSpokenHazardId = criticalAlert.entity.hazardId
@@ -170,9 +317,12 @@ class HearWayViewModel(
     }
 
     fun startNavigationCockpit() {
+        val routeStart = _uiState.value.activeRoute.polylineCoordinates.firstOrNull()
         _uiState.update {
             it.copy(
                 stage = NavigationStage.ACTIVE_DRIVING_COCKPIT,
+                carLat = routeStart?.first ?: it.carLat,
+                carLon = routeStart?.second ?: it.carLon,
                 recenterTrigger = it.recenterTrigger + 1
             )
         }
@@ -188,13 +338,9 @@ class HearWayViewModel(
         _uiState.update { it.copy(stage = NavigationStage.SETTINGS_SCREEN) }
     }
 
-    fun openAndroidAutoPreview() {
-        _uiState.update { it.copy(stage = NavigationStage.ANDROID_AUTO_PREVIEW) }
-    }
-
     /**
-     * Smooth indoor demo simulation: glides the vehicle along the NH-5 waypoints at 68 km/h
-     * so you can demonstrate real-time distance countdowns & TTS alerts inside a classroom.
+     * High-frequency smooth interpolation along the OSRM road polyline so the vehicle
+     * glides like original Google Maps without 1-second teleporting jumps.
      */
     fun toggleAutoDriveDemo() {
         if (_uiState.value.isAutoDriveDemoRunning) {
@@ -202,12 +348,12 @@ class HearWayViewModel(
             return
         }
 
-        val waypoints = _uiState.value.selectedRoute.waypoints
+        val waypoints = _uiState.value.activeRoute.polylineCoordinates
         if (waypoints.size < 2) return
 
         autoDriveJob?.cancel()
         autoDriveJob = viewModelScope.launch {
-            _uiState.update { it.copy(isAutoDriveDemoRunning = true, speedKmh = 68f) }
+            _uiState.update { it.copy(isAutoDriveDemoRunning = true, speedKmh = 72f) }
 
             var segmentIndex = 0
             var fraction = 0.0
@@ -218,23 +364,48 @@ class HearWayViewModel(
 
                 val currentLat = start.first + (end.first - start.first) * fraction
                 val currentLon = start.second + (end.second - start.second) * fraction
-                val speed = 68f
-                val radius = SpeedGeofenceEngine.calculateDynamicRadiusMeters(speed)
+                val bearing = routingEngine.computeBearingDegrees(
+                    start.first,
+                    start.second,
+                    end.first,
+                    end.second
+                )
+
+                val speed = 72f
+                val baseRadius = SpeedGeofenceEngine.calculateDynamicRadiusMeters(speed)
+                val adjustedRadius = baseRadius * _uiState.value.weatherRisk.radarMultiplier
+
+                val snapped = routingEngine.snapLocationToRoute(
+                    rawLat = currentLat,
+                    rawLon = currentLon,
+                    rawBearing = bearing,
+                    route = _uiState.value.activeRoute
+                )
+
+                zeroTouchEngine.updateVehicleContext(currentLat, currentLon, speed)
 
                 _uiState.update {
                     it.copy(
                         carLat = currentLat,
                         carLon = currentLon,
                         speedKmh = speed,
-                        bearingDegrees = 295f,
-                        activeGeofenceMeters = radius,
+                        bearingDegrees = bearing,
+                        activeGeofenceMeters = adjustedRadius,
+                        nextTurnInstruction = snapped.currentStep?.instructionText
+                            ?: "Continue on ${it.activeRoute.primaryHighwayCode}",
+                        distanceToNextTurnMeters = snapped.distanceToNextTurnMeters.roundToInt(),
+                        remainingDistanceKm = String.format(
+                            "%.1f km",
+                            snapped.remainingRouteDistanceMeters / 1000.0
+                        ),
+                        remainingEtaMinutes = snapped.remainingEtaMinutes,
                         recenterTrigger = it.recenterTrigger + 1
                     )
                 }
                 recalculateSpatialThreatRadar()
 
-                delay(700L)
-                fraction += 0.08
+                delay(180L)
+                fraction += 0.045
                 if (fraction >= 1.0) {
                     fraction = 0.0
                     segmentIndex = (segmentIndex + 1) % (waypoints.size - 1)
@@ -246,6 +417,10 @@ class HearWayViewModel(
     private fun stopAutoDriveDemo() {
         autoDriveJob?.cancel()
         _uiState.update { it.copy(isAutoDriveDemoRunning = false, speedKmh = 0f) }
+    }
+
+    fun triggerSimulatedImuJolt() {
+        zeroTouchEngine.simulateHardwareSuspensionJolt()
     }
 
     fun toggleLearnerBroadcastMode() {
@@ -327,7 +502,7 @@ class HearWayViewModel(
                 longitude = state.pendingReportLon,
                 hazardType = hazardType,
                 severity = severity,
-                description = notes.ifBlank { "Driver Verified Report • IMU + GPS Locked" },
+                description = notes.ifBlank { "90% Trust • Driver Verified Report + IMU Locked" },
                 isDeveloperPersonalPreference = isDevPin
             )
             _uiState.update { it.copy(showReportBottomSheet = false) }
@@ -360,5 +535,10 @@ class HearWayViewModel(
 
     fun toggleOfflineMode(enabled: Boolean) {
         _uiState.update { it.copy(forceOfflineSqliteMode = enabled) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        zeroTouchEngine.stopPassiveMonitoring()
     }
 }
