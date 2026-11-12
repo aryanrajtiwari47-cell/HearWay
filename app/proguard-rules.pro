@@ -1,0 +1,17 @@
+# Keep MapLibre Native JNI & Style classes
+-keep class org.maplibre.android.** { *; }
+-dontwarn org.maplibre.android.**
+
+# Keep Room Database Entities & DAOs
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class * { *; }
+-keep class com.quantamspark.hearway.core.data.local.** { *; }
+
+# Keep Retrofit & Networking DTOs
+-keep class com.quantamspark.hearway.core.network.** { *; }
+-keepattributes Signature, InnerClasses, EnclosingMethod
+-keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
+
+# Keep Android Auto CarAppService & Screen classes
+-keep class androidx.car.app.** { *; }
+-keep class com.quantamspark.hearway.auto.** { *; }

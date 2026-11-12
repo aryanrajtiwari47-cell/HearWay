@@ -3,6 +3,7 @@ package com.quantamspark.hearway.ui.viewmodel
 import androidx.compose.ui.graphics.Color
 import com.quantamspark.hearway.core.audio.AudioPriorityTier
 import com.quantamspark.hearway.core.audio.VoiceListenStatus
+import com.quantamspark.hearway.core.dms.DmsTelemetrySnapshot
 import com.quantamspark.hearway.core.navigation.ComputedHighwayRoute
 import com.quantamspark.hearway.core.navigation.HearWayRoutingAndSearchEngine
 import com.quantamspark.hearway.core.navigation.PlaceSearchResult
@@ -96,6 +97,10 @@ data class HearWayUiState(
     val liveVoiceTranscript: String = "",
     val lastVoiceTagResultBanner: String? = null,
 
+    // Phase 4: Background DMS (EAR/MAR + 42°C Thermal Watchdog)
+    val dmsTelemetry: DmsTelemetrySnapshot = DmsTelemetrySnapshot(),
+    val dmsStatus: DmsDriverStatus = DmsDriverStatus.ATTENTIVE,
+
     // Map & Camera Controls
     val mapLayerMode: HearWayMapLayerMode = HearWayMapLayerMode.STANDARD_VECTOR,
     val showLayerMenu: Boolean = false,
@@ -109,10 +114,9 @@ data class HearWayUiState(
     val pendingReportLat: Double = 30.6731,
     val pendingReportLon: Double = 76.8124,
 
-    // V2V & Driver Monitoring (DMS)
+    // V2V Behavioral Sentinel
     val isBroadcastingLearnerMode: Boolean = false,
     val activeV2vAdvisory: V2vBehaviorType = V2vBehaviorType.NONE,
-    val dmsStatus: DmsDriverStatus = DmsDriverStatus.ATTENTIVE,
 
     // Settings
     val audioAlertsEnabled: Boolean = true,

@@ -61,6 +61,23 @@ interface HazardDao {
     )
     suspend fun incrementHazardConfirmation(hazardId: String, updatedAt: Long = System.currentTimeMillis())
 
+    @Query("SELECT * FROM corridor_hazards ORDER BY confirmationsCount DESC, lastUpdatedEpoch DESC")
+    fun observeAllActiveHazards(): Flow<List<HazardEntity>>
+
+    @Query("SELECT * FROM corridor_hazards ORDER BY confirmationsCount DESC, lastUpdatedEpoch DESC")
+    suspend fun getAllActiveHazardsSnapshot(): List<HazardEntity>
+
+    @Query(
+        """
+        UPDATE corridor_hazards
+        SET confirmationsCount = confirmationsCount + 1,
+            isVerified = CASE WHEN (confirmationsCount + 1) >= 3 THEN 1 ELSE isVerified END,
+            lastUpdatedEpoch = :updatedAt
+        WHERE hazardId = :hazardId
+        """
+    )
+    suspend fun incrementConfirmationCount(hazardId: String, updatedAt: Long = System.currentTimeMillis())
+
     @Query("SELECT COUNT(*) FROM corridor_hazards WHERE isDemoData = :isDemoMode")
     suspend fun countHazardsForMode(isDemoMode: Boolean): Int
 

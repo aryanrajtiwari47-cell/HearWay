@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -79,11 +80,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.quantamspark.hearway.core.audio.AudioPriorityTier
 import com.quantamspark.hearway.core.audio.HandsFreeVoiceTagEngine
 import com.quantamspark.hearway.core.audio.VoiceAlertManager
 import com.quantamspark.hearway.core.data.CorridorCacheRepository
 import com.quantamspark.hearway.core.data.local.HearWayDatabase
+import com.quantamspark.hearway.core.dms.DriverFatigueAndThermalEngine
 import com.quantamspark.hearway.core.location.HearWayLocationForegroundService
 import com.quantamspark.hearway.core.navigation.HearWayRoutingAndSearchEngine
 import com.quantamspark.hearway.core.navigation.PlaceSearchResult
@@ -107,6 +108,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var voiceAlertManager: VoiceAlertManager
     private lateinit var voiceTagEngine: HandsFreeVoiceTagEngine
+    private lateinit var dmsEngine: DriverFatigueAndThermalEngine
     private lateinit var viewModel: HearWayViewModel
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -114,6 +116,7 @@ class MainActivity : ComponentActivity() {
 
         voiceAlertManager = VoiceAlertManager(applicationContext)
         voiceTagEngine = HandsFreeVoiceTagEngine(applicationContext)
+        dmsEngine = DriverFatigueAndThermalEngine(applicationContext)
         val networkMonitor = NetworkMonitor(applicationContext)
         val securityManager = SecurityAndModeManager(applicationContext)
         val database = HearWayDatabase.getInstance(applicationContext)
@@ -133,7 +136,8 @@ class MainActivity : ComponentActivity() {
             voiceAlertManager = voiceAlertManager,
             voiceTagEngine = voiceTagEngine,
             routingEngine = routingEngine,
-            zeroTouchEngine = zeroTouchEngine
+            zeroTouchEngine = zeroTouchEngine,
+            dmsEngine = dmsEngine
         )
 
         setContent {
@@ -145,6 +149,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::dmsEngine.isInitialized) {
+            dmsEngine.stopBackgroundMonitoring()
+        }
         if (::voiceTagEngine.isInitialized) {
             voiceTagEngine.shutdown()
         }
@@ -224,6 +231,7 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
                     uiState = uiState,
                     onOpenDestinationSearch = { viewModel.toggleSearchSheet(true) },
                     onStartNavigation = { viewModel.startNavigationCockpit() },
+                    onOpenAndroidAutoHeadUnit = { viewModel.openAndroidAutoHeadUnitPreview() },
                     onToggleLearnerMode = { viewModel.toggleLearnerBroadcastMode() },
                     onOpenSettings = { viewModel.openSettings() },
                     onResetCleanCorridorPins = {
@@ -246,6 +254,7 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
                     onStartVoiceTagging = { viewModel.startHandsFreeVoiceTagging(false) },
                     onSimulateVoiceTag = { viewModel.triggerSimulatedVoiceTag(false) },
                     onCycleDmsStatus = { viewModel.cycleDmsSimulationState() },
+                    onOpenAndroidAutoHeadUnit = { viewModel.openAndroidAutoHeadUnitPreview() },
                     onToggleLayerMenu = { viewModel.toggleLayerMenu() },
                     onSelectLayer = { viewModel.selectMapLayerMode(it) },
                     onRecenter = { viewModel.recenterCamera() },
@@ -255,6 +264,24 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
                         Toast.makeText(
                             context,
                             "+1 Confirmed! 4-Pillar Trust Score incremented.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                )
+            }
+
+            NavigationStage.ANDROID_AUTO_PREVIEW -> {
+                Phase4AndroidAutoSplitScreenCockpit(
+                    uiState = uiState,
+                    onExitCarScreen = { viewModel.startNavigationCockpit() },
+                    onToggleAutoDriveDemo = { viewModel.toggleAutoDriveDemo() },
+                    onStartVoiceTagging = { viewModel.startHandsFreeVoiceTagging(false) },
+                    onCycleDmsStatus = { viewModel.cycleDmsSimulationState() },
+                    onConfirmPlusOne = { hazardId ->
+                        viewModel.confirmHazardPlusOne(hazardId)
+                        Toast.makeText(
+                            context,
+                            "Android Auto +1 Confirmed!",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -276,10 +303,6 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
                     },
                     onBack = { viewModel.returnToRoutePreview() }
                 )
-            }
-
-            NavigationStage.ANDROID_AUTO_PREVIEW -> {
-                viewModel.returnToRoutePreview()
             }
         }
 
@@ -305,7 +328,7 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
             )
         }
 
-        // Stage 3: Zero-Glare Pitch-Black Critical Audio Alert Sheet + Hands-Free Voice Confirm
+        // Stage 3: Zero-Glare Pitch-Black Critical Audio Alert Sheet
         AnimatedVisibility(
             visible = uiState.activeCriticalAlertHazard != null &&
                 uiState.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT,
@@ -354,6 +377,245 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
                     Toast.makeText(context, "V2V Beacon Broadcasted (60s TTL)", Toast.LENGTH_SHORT).show()
                 }
             )
+        }
+    }
+}
+
+// ============================================================================
+// PHASE 4: ANDROID AUTO HEAD-UNIT SPLIT-SCREEN COCKPIT (38% CARD + 62% RADAR)
+// ============================================================================
+@Composable
+fun Phase4AndroidAutoSplitScreenCockpit(
+    uiState: HearWayUiState,
+    onExitCarScreen: () -> Unit,
+    onToggleAutoDriveDemo: () -> Unit,
+    onStartVoiceTagging: () -> Unit,
+    onCycleDmsStatus: () -> Unit,
+    onConfirmPlusOne: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF060911))
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Left Panel (38% Width): Distraction-Safe Turn-by-Turn + Nearest Threat + 2 Giant Buttons
+        Card(
+            modifier = Modifier
+                .weight(0.40f)
+                .fillMaxHeight(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "🚘 ANDROID AUTO DHU",
+                            color = Color(0xFF38BDF8),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF1E293B),
+                            modifier = Modifier.clickable { onExitCarScreen() }
+                        ) {
+                            Text(
+                                text = "Phone UI",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Green Highway Turn Card
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF047857)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = "${uiState.distanceToNextTurnMeters} m • ${uiState.activeRoute.primaryHighwayCode}",
+                                color = Color.White,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = uiState.nextTurnInstruction,
+                                color = Color(0xFFD1FAE5),
+                                fontSize = 12.5.sp,
+                                maxLines = 2
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // DMS & Thermal Protection Status Pill
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (uiState.dmsTelemetry.fatigueLevel.isWarning) {
+                            Color(0xFFEF4444)
+                        } else {
+                            Color(0xFF1E293B)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onCycleDmsStatus() }
+                    ) {
+                        Text(
+                            text = uiState.dmsTelemetry.formattedHudBadge,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Nearest Corridor Hazard Card
+                    val nearest = uiState.nearestHazard
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = nearest?.cleanTitle ?: "Corridor Clear",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = if (nearest != null) {
+                                    "${nearest.distanceMeters.roundToInt()}m ahead • ${nearest.trustConfidencePercent}% Trust"
+                                } else {
+                                    "0 Immediate Threats on Route"
+                                },
+                                color = Color(0xFFFEF08A),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                // Max 2 Oversized Steering-Wheel-Safe Touch Targets
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            uiState.nearestHazard?.let { onConfirmPlusOne(it.entity.hazardId) }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = HearWayPalette.ThreatRed)
+                    ) {
+                        Text("👍 +1 Confirm", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onStartVoiceTagging,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = HearWayPalette.BrandBlue)
+                        ) {
+                            Text("🎙️ Voice", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+
+                        Button(
+                            onClick = onToggleAutoDriveDemo,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF047857))
+                        ) {
+                            Text(
+                                text = if (uiState.isAutoDriveDemoRunning) "⏸ Stop" else "▶ Drive",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right Panel (60% Width): Night-Safe OLED MapLibre Surface
+        Box(
+            modifier = Modifier
+                .weight(0.60f)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(24.dp))
+        ) {
+            HearWayLiveMapCanvas(
+                carLat = uiState.carLat,
+                carLon = uiState.carLon,
+                carBearing = uiState.bearingDegrees,
+                activeGeofenceMeters = uiState.activeGeofenceMeters,
+                evaluatedHazards = uiState.evaluatedHazards,
+                routeWaypoints = uiState.activeRoute.polylineCoordinates,
+                trafficSegments = uiState.activeRoute.trafficSegments,
+                mapLayerMode = HearWayMapLayerMode.DARK_NIGHT,
+                recenterTrigger = uiState.recenterTrigger,
+                onHazardPinClicked = {},
+                onMapLongClickToFlag = { _, _ -> },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            Surface(
+                shape = CircleShape,
+                color = Color(0xFF0F172A),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(14.dp)
+                    .size(64.dp)
+                    .border(2.dp, Color(0xFF38BDF8), CircleShape)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "${uiState.speedKmh.roundToInt()}",
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "km/h",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
     }
 }
@@ -491,6 +753,7 @@ fun Stage1DestinationAndPreCacheOverlay(
     uiState: HearWayUiState,
     onOpenDestinationSearch: () -> Unit,
     onStartNavigation: () -> Unit,
+    onOpenAndroidAutoHeadUnit: () -> Unit,
     onToggleLearnerMode: () -> Unit,
     onOpenSettings: () -> Unit,
     onResetCleanCorridorPins: () -> Unit
@@ -626,6 +889,20 @@ fun Stage1DestinationAndPreCacheOverlay(
 
                     Surface(
                         shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF0F172A),
+                        modifier = Modifier.clickable { onOpenAndroidAutoHeadUnit() }
+                    ) {
+                        Text(
+                            text = "🚘 Android Auto DHU View",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF38BDF8),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
                         color = if (uiState.weatherRisk.isWetOrFoggy) {
                             Color(0xFFFEF3C7)
                         } else {
@@ -730,7 +1007,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "4-Pillar Fusion: OSM + Open-Meteo + Passive IMU + Bilingual Voice NLU",
+                    text = "All 4 Phases Active: OSRM + 4-Pillar IMU + Priority Audio + Thermal DMS",
                     fontSize = 11.5.sp,
                     color = HearWayPalette.BrandBlue,
                     fontWeight = FontWeight.SemiBold
@@ -768,6 +1045,7 @@ fun Stage2ActiveHighwayCockpitOverlay(
     onStartVoiceTagging: () -> Unit,
     onSimulateVoiceTag: () -> Unit,
     onCycleDmsStatus: () -> Unit,
+    onOpenAndroidAutoHeadUnit: () -> Unit,
     onToggleLayerMenu: () -> Unit,
     onSelectLayer: (HearWayMapLayerMode) -> Unit,
     onRecenter: () -> Unit,
@@ -855,7 +1133,7 @@ fun Stage2ActiveHighwayCockpitOverlay(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Phase 2 & Phase 3 Interactive Telemetry & Voice Pills
+                    // Phase 2, 3 & 4 Telemetry Pills (Voice-to-Tag, IMU, EAR/MAR Thermal DMS, Car DHU)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -895,11 +1173,31 @@ fun Stage2ActiveHighwayCockpitOverlay(
 
                         Surface(
                             shape = RoundedCornerShape(12.dp),
+                            color = if (uiState.dmsTelemetry.fatigueLevel.isWarning) {
+                                Color(0xFFEF4444)
+                            } else if (uiState.dmsTelemetry.isThermalThrottled) {
+                                Color(0xFFB45309)
+                            } else {
+                                Color(0xFF065F46)
+                            },
+                            modifier = Modifier.clickable { onCycleDmsStatus() }
+                        ) {
+                            Text(
+                                text = uiState.dmsTelemetry.formattedHudBadge,
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
                             color = Color(0xFF065F46),
                             modifier = Modifier.clickable { onSimulateImuJolt() }
                         ) {
                             Text(
-                                text = String.format("⚡ IMU %.2fg (Tap Bump)", uiState.liveVerticalGForce),
+                                text = String.format("⚡ IMU %.2fg", uiState.liveVerticalGForce),
                                 color = Color(0xFFFEF08A),
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -909,16 +1207,12 @@ fun Stage2ActiveHighwayCockpitOverlay(
 
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (uiState.dmsStatus.isWarning) {
-                                Color(0xFFEF4444)
-                            } else {
-                                Color(0xFF065F46)
-                            },
-                            modifier = Modifier.clickable { onCycleDmsStatus() }
+                            color = Color(0xFF0F172A),
+                            modifier = Modifier.clickable { onOpenAndroidAutoHeadUnit() }
                         ) {
                             Text(
-                                text = "👁️ ${uiState.dmsStatus.label}",
-                                color = Color.White,
+                                text = "🚘 Car DHU",
+                                color = Color(0xFF38BDF8),
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -928,7 +1222,6 @@ fun Stage2ActiveHighwayCockpitOverlay(
                 }
             }
 
-            // Phase 3 Live Priority Audio Arbitration & Voice-to-Tag Transcript Banner
             AnimatedVisibility(
                 visible = uiState.isVoiceSpeaking ||
                     uiState.liveVoiceTranscript.isNotBlank() ||
@@ -959,7 +1252,6 @@ fun Stage2ActiveHighwayCockpitOverlay(
                 }
             }
 
-            // Phase 2 Zero-Touch IMU Jolt Auto-Logged Banner
             AnimatedVisibility(visible = uiState.lastAutoDetectedJoltBanner != null) {
                 uiState.lastAutoDetectedJoltBanner?.let { banner ->
                     Card(
@@ -980,7 +1272,6 @@ fun Stage2ActiveHighwayCockpitOverlay(
                 }
             }
 
-            // V2V Behavioral Sub-Banner
             AnimatedVisibility(visible = uiState.activeV2vAdvisory != V2vBehaviorType.NONE) {
                 Card(
                     shape = RoundedCornerShape(16.dp),

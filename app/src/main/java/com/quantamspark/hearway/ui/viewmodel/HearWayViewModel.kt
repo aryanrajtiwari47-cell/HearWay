@@ -8,6 +8,8 @@ import com.quantamspark.hearway.core.audio.VoiceAlertManager
 import com.quantamspark.hearway.core.audio.VoiceCommandActionType
 import com.quantamspark.hearway.core.data.CorridorCacheRepository
 import com.quantamspark.hearway.core.data.local.HazardEntity
+import com.quantamspark.hearway.core.dms.DriverFatigueAndThermalEngine
+import com.quantamspark.hearway.core.dms.DriverFatigueLevel
 import com.quantamspark.hearway.core.location.HaversineEngine
 import com.quantamspark.hearway.core.location.LocationTelemetryBus
 import com.quantamspark.hearway.core.location.SpeedGeofenceEngine
@@ -34,7 +36,8 @@ class HearWayViewModel(
     private val voiceAlertManager: VoiceAlertManager,
     private val voiceTagEngine: HandsFreeVoiceTagEngine,
     private val routingEngine: HearWayRoutingAndSearchEngine,
-    private val zeroTouchEngine: ZeroTouchAnomalyAndV2vEngine
+    private val zeroTouchEngine: ZeroTouchAnomalyAndV2vEngine,
+    private val dmsEngine: DriverFatigueAndThermalEngine
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HearWayUiState())
@@ -48,10 +51,12 @@ class HearWayViewModel(
 
     init {
         zeroTouchEngine.startPassiveMonitoring()
+        dmsEngine.startBackgroundMonitoring()
         observeRepositoryHazards()
         observeLiveHardwareGps()
         observePassiveImuJoltsAndKinematics()
         observePhase3VoiceAndArbitration()
+        observePhase4DmsAndThermalEngine()
         seedCleanSpacedNh5Corridor()
         loadInitialRouteAndWeather()
     }
@@ -232,9 +237,6 @@ class HearWayViewModel(
         }
     }
 
-    /**
-     * Phase 3: Observes Priority Audio Arbitration state & Hands-Free Voice-to-Tag intents.
-     */
     private fun observePhase3VoiceAndArbitration() {
         viewModelScope.launch {
             voiceAlertManager.speechState.collectLatest { speech ->
@@ -313,6 +315,50 @@ class HearWayViewModel(
 
                 delay(4500L)
                 _uiState.update { it.copy(lastVoiceTagResultBanner = null) }
+            }
+        }
+    }
+
+    /**
+     * Phase 4: Observes Background DMS EAR/MAR + Thermal protection events.
+     */
+    private fun observePhase4DmsAndThermalEngine() {
+        viewModelScope.launch {
+            dmsEngine.dmsTelemetry.collectLatest { snap ->
+                val legacyStatus = when (snap.fatigueLevel) {
+                    DriverFatigueLevel.MICROSLEEP_CRITICAL -> DmsDriverStatus.MICROSLEEP_CRITICAL
+                    DriverFatigueLevel.YAWN_FATIGUE -> DmsDriverStatus.YAWN_FATIGUE
+                    else -> DmsDriverStatus.ATTENTIVE
+                }
+                _uiState.update {
+                    it.copy(
+                        dmsTelemetry = snap,
+                        dmsStatus = legacyStatus
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            dmsEngine.emergencyAlerts.collectLatest { alert ->
+                if (_uiState.value.audioAlertsEnabled) {
+                    val priority = if (alert.level.isCriticalOverride) {
+                        AudioPriorityTier.P1_IMMEDIATE_OVERRIDE
+                    } else {
+                        AudioPriorityTier.P3_V2V_AND_ADVISORY
+                    }
+                    voiceAlertManager.arbitrateAndSpeak(
+                        utteranceKey = "DMS_${alert.level.name}_${alert.timestampMillis / 6000}",
+                        spokenText = alert.spokenWarning,
+                        priority = priority
+                    )
+                }
+
+                if (alert.shouldBroadcastAbnormalV2v) {
+                    _uiState.update {
+                        it.copy(activeV2vAdvisory = V2vBehaviorType.ABNORMAL_SWERVING)
+                    }
+                }
             }
         }
     }
@@ -418,7 +464,10 @@ class HearWayViewModel(
             )
         }
 
-        if (state.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT && state.audioAlertsEnabled) {
+        if ((state.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT ||
+                state.stage == NavigationStage.ANDROID_AUTO_PREVIEW) &&
+            state.audioAlertsEnabled
+        ) {
             if (criticalAlert != null && criticalAlert.entity.hazardId != lastSpokenHazardId) {
                 lastSpokenHazardId = criticalAlert.entity.hazardId
                 val distRounded = criticalAlert.distanceMeters.roundToInt()
@@ -438,6 +487,17 @@ class HearWayViewModel(
                 stage = NavigationStage.ACTIVE_DRIVING_COCKPIT,
                 carLat = routeStart?.first ?: it.carLat,
                 carLon = routeStart?.second ?: it.carLon,
+                recenterTrigger = it.recenterTrigger + 1
+            )
+        }
+        recalculateSpatialThreatRadar()
+    }
+
+    fun openAndroidAutoHeadUnitPreview() {
+        _uiState.update {
+            it.copy(
+                stage = NavigationStage.ANDROID_AUTO_PREVIEW,
+                mapLayerMode = HearWayMapLayerMode.DARK_NIGHT,
                 recenterTrigger = it.recenterTrigger + 1
             )
         }
@@ -568,19 +628,7 @@ class HearWayViewModel(
     }
 
     fun cycleDmsSimulationState() {
-        val nextDms = when (_uiState.value.dmsStatus) {
-            DmsDriverStatus.ATTENTIVE -> DmsDriverStatus.YAWN_FATIGUE
-            DmsDriverStatus.YAWN_FATIGUE -> DmsDriverStatus.MICROSLEEP_CRITICAL
-            DmsDriverStatus.MICROSLEEP_CRITICAL -> DmsDriverStatus.ATTENTIVE
-        }
-        _uiState.update { it.copy(dmsStatus = nextDms) }
-        if (nextDms == DmsDriverStatus.MICROSLEEP_CRITICAL && _uiState.value.audioAlertsEnabled) {
-            voiceAlertManager.arbitrateAndSpeak(
-                utteranceKey = "DMS_MICROSLEEP_${System.currentTimeMillis() / 10000}",
-                spokenText = "Emergency alert. Driver micro sleep detected. Please pull over safely.",
-                priority = AudioPriorityTier.P1_IMMEDIATE_OVERRIDE
-            )
-        }
+        dmsEngine.cycleSimulatedDmsScenario()
     }
 
     fun selectMapLayerMode(mode: HearWayMapLayerMode) {
@@ -661,6 +709,7 @@ class HearWayViewModel(
     override fun onCleared() {
         super.onCleared()
         zeroTouchEngine.stopPassiveMonitoring()
+        dmsEngine.stopBackgroundMonitoring()
         voiceTagEngine.shutdown()
     }
 }
