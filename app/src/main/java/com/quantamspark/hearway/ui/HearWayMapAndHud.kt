@@ -22,6 +22,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.quantamspark.hearway.core.data.local.HazardEntity
+import com.quantamspark.hearway.core.navigation.TrafficRouteSegment
 import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
 import org.maplibre.android.MapLibre
 import org.maplibre.android.annotations.IconFactory
@@ -193,6 +194,7 @@ fun HearWayLiveMapCanvas(
     activeGeofenceMeters: Double,
     evaluatedHazards: List<EvaluatedHazardUiModel>,
     routeWaypoints: List<Pair<Double, Double>> = emptyList(),
+    trafficSegments: List<TrafficRouteSegment> = emptyList(),
     mapLayerMode: HearWayMapLayerMode,
     recenterTrigger: Int,
     onHazardPinClicked: (EvaluatedHazardUiModel) -> Unit,
@@ -215,6 +217,7 @@ fun HearWayLiveMapCanvas(
     var carMarkerRef by remember { mutableStateOf<Marker?>(null) }
     var radarPolygonRef by remember { mutableStateOf<Polygon?>(null) }
     var routePolylineRef by remember { mutableStateOf<Polyline?>(null) }
+    val trafficPolylinesList = remember { mutableListOf<Polyline>() }
     val hazardMarkersList = remember { mutableListOf<Marker>() }
     val markerToHazardMap = remember { mutableMapOf<Long, EvaluatedHazardUiModel>() }
 
@@ -253,11 +256,29 @@ fun HearWayLiveMapCanvas(
         }
     }
 
-    // Smoothly update Route Polyline only when the route changes
-    LaunchedEffect(mapInstance, routeWaypoints) {
+    // Smoothly update Route Polyline / Multi-color Traffic Segments
+    LaunchedEffect(mapInstance, routeWaypoints, trafficSegments) {
         val map = mapInstance ?: return@LaunchedEffect
         routePolylineRef?.let { map.removePolyline(it) }
-        if (routeWaypoints.size >= 2) {
+        trafficPolylinesList.forEach { map.removePolyline(it) }
+        trafficPolylinesList.clear()
+
+        if (trafficSegments.isNotEmpty()) {
+            trafficSegments.forEach { seg ->
+                val segLatLngs = seg.coordinates
+                    .filter { !(abs(it.first) < 0.001 && abs(it.second) < 0.001) }
+                    .map { LatLng(it.first, it.second) }
+                if (segLatLngs.size >= 2) {
+                    val poly = map.addPolyline(
+                        PolylineOptions()
+                            .addAll(segLatLngs)
+                            .color(AndroidColor.parseColor(seg.congestionLevel.hexColor))
+                            .width(8.0f)
+                    )
+                    trafficPolylinesList.add(poly)
+                }
+            }
+        } else if (routeWaypoints.size >= 2) {
             val validLatLngs = routeWaypoints
                 .filter { !(abs(it.first) < 0.001 && abs(it.second) < 0.001) }
                 .map { LatLng(it.first, it.second) }

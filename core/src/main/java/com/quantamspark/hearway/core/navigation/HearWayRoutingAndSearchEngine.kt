@@ -31,6 +31,11 @@ data class TurnManeuverStep(
     val locationLon: Double
 )
 
+data class TrafficRouteSegment(
+    val coordinates: List<Pair<Double, Double>>,
+    val congestionLevel: RouteCongestionLevel
+)
+
 data class ComputedHighwayRoute(
     val originName: String,
     val destinationName: String,
@@ -38,6 +43,7 @@ data class ComputedHighwayRoute(
     val totalDistanceMeters: Double,
     val totalDurationSeconds: Double,
     val polylineCoordinates: List<Pair<Double, Double>>,
+    val trafficSegments: List<TrafficRouteSegment> = emptyList(),
     val steps: List<TurnManeuverStep>,
     val congestionLevel: RouteCongestionLevel = RouteCongestionLevel.CLEAR_FLOW
 ) {

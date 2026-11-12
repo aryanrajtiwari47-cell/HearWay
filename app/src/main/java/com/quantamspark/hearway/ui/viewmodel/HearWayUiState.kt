@@ -1,10 +1,13 @@
 package com.quantamspark.hearway.ui.viewmodel
 
 import androidx.compose.ui.graphics.Color
+import com.quantamspark.hearway.core.audio.AudioPriorityTier
+import com.quantamspark.hearway.core.audio.VoiceListenStatus
 import com.quantamspark.hearway.core.navigation.ComputedHighwayRoute
 import com.quantamspark.hearway.core.navigation.HearWayRoutingAndSearchEngine
 import com.quantamspark.hearway.core.navigation.PlaceSearchResult
 import com.quantamspark.hearway.core.navigation.RouteCongestionLevel
+import com.quantamspark.hearway.core.navigation.TrafficRouteSegment
 import com.quantamspark.hearway.core.sensors.WeatherCorridorRisk
 import com.quantamspark.hearway.ui.EvaluatedHazardUiModel
 import com.quantamspark.hearway.ui.HearWayMapLayerMode
@@ -85,6 +88,14 @@ data class HearWayUiState(
     val liveVerticalGForce: Float = 1.0f,
     val lastAutoDetectedJoltBanner: String? = null,
 
+    // Phase 3: Priority Audio Arbitration & Hands-Free Voice-to-Tag State
+    val isVoiceSpeaking: Boolean = false,
+    val activeAudioPriorityTier: AudioPriorityTier = AudioPriorityTier.P3_V2V_AND_ADVISORY,
+    val activeSpokenAlertText: String = "",
+    val voiceListenStatus: VoiceListenStatus = VoiceListenStatus.IDLE,
+    val liveVoiceTranscript: String = "",
+    val lastVoiceTagResultBanner: String? = null,
+
     // Map & Camera Controls
     val mapLayerMode: HearWayMapLayerMode = HearWayMapLayerMode.STANDARD_VECTOR,
     val showLayerMenu: Boolean = false,
@@ -108,25 +119,33 @@ data class HearWayUiState(
     val forceOfflineSqliteMode: Boolean = false
 ) {
     companion object {
+        private val INITIAL_POINTS = listOf(
+            Pair(30.6731, 76.8124),
+            Pair(30.6785, 76.7980),
+            Pair(30.6860, 76.7810),
+            Pair(30.6955, 76.7620),
+            Pair(30.7080, 76.7410),
+            Pair(30.7220, 76.7180),
+            Pair(30.7365, 76.6920),
+            Pair(30.7510, 76.6680),
+            Pair(30.7680, 76.6450)
+        )
+
         val DEFAULT_INITIAL_ROUTE = ComputedHighwayRoute(
             originName = "Chandigarh (NH-5 Corridor)",
             destinationName = "Ludhiana via Kharar & Gharuan",
             primaryHighwayCode = "NH-5",
             totalDistanceMeters = 14200.0,
             totalDurationSeconds = 1080.0,
-            polylineCoordinates = listOf(
-                Pair(30.6731, 76.8124),
-                Pair(30.6785, 76.7980),
-                Pair(30.6860, 76.7810),
-                Pair(30.6955, 76.7620),
-                Pair(30.7080, 76.7410),
-                Pair(30.7220, 76.7180),
-                Pair(30.7365, 76.6920),
-                Pair(30.7510, 76.6680),
-                Pair(30.7680, 76.6450)
+            polylineCoordinates = INITIAL_POINTS,
+            trafficSegments = listOf(
+                TrafficRouteSegment(INITIAL_POINTS.subList(0, 4), RouteCongestionLevel.CLEAR_FLOW),
+                TrafficRouteSegment(INITIAL_POINTS.subList(3, 6), RouteCongestionLevel.MODERATE_TRAFFIC),
+                TrafficRouteSegment(INITIAL_POINTS.subList(5, 7), RouteCongestionLevel.HEAVY_CONGESTION),
+                TrafficRouteSegment(INITIAL_POINTS.subList(6, 9), RouteCongestionLevel.CLEAR_FLOW)
             ),
             steps = emptyList(),
-            congestionLevel = RouteCongestionLevel.CLEAR_FLOW
+            congestionLevel = RouteCongestionLevel.MODERATE_TRAFFIC
         )
     }
 }

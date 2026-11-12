@@ -47,6 +47,19 @@ data class FourPillarTrustBreakdown(
         get() = "$totalConfidencePercent% Trust ($imuJoltCount IMU Jolts • $crowdConfirmCount Driver Votes)"
 }
 
+enum class KinematicAnomalyType {
+    NONE,
+    GHOST_BRAKING_CLUSTER,
+    ABNORMAL_SWERVING,
+    RECKLESS_HIGH_SPEED
+}
+
+data class KinematicAnomalyEvent(
+    val type: KinematicAnomalyType,
+    val decelMps2: Float = 0f,
+    val yawDeltaDeg: Float = 0f
+)
+
 class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
 
     private val sensorManager =
@@ -57,8 +70,13 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
     private val gyroSensor: Sensor? =
         sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
 
+    private val drivingBehaviorAnalyzer = DrivingBehaviorAnalyzer()
+
     private val _joltEvents = MutableSharedFlow<ImuSuspensionJoltEvent>(extraBufferCapacity = 4)
     val joltEvents: SharedFlow<ImuSuspensionJoltEvent> = _joltEvents.asSharedFlow()
+
+    private val _kinematicEvents = MutableSharedFlow<KinematicAnomalyEvent>(extraBufferCapacity = 4)
+    val kinematicEvents: SharedFlow<KinematicAnomalyEvent> = _kinematicEvents.asSharedFlow()
 
     private val _liveVerticalGForce = MutableStateFlow(1.0f)
     val liveVerticalGForce: StateFlow<Float> = _liveVerticalGForce.asStateFlow()
@@ -119,6 +137,42 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
             currentLon = lon
         }
         currentSpeedKmh = speedKmh
+
+        val behavior = drivingBehaviorAnalyzer.evaluateKinematics(
+            currentSpeedKmh = speedKmh,
+            yawRateDegPerSec = recentYawRateDegPerSec
+        )
+
+        when (behavior.classification) {
+            ClassifiedVehicleBehavior.GHOST_BRAKING_EVENT -> {
+                _kinematicEvents.tryEmit(
+                    KinematicAnomalyEvent(
+                        type = KinematicAnomalyType.GHOST_BRAKING_CLUSTER,
+                        decelMps2 = behavior.decelerationMps2,
+                        yawDeltaDeg = behavior.yawDeltaDegPerSec
+                    )
+                )
+            }
+            ClassifiedVehicleBehavior.ABNORMAL_SWERVING -> {
+                _kinematicEvents.tryEmit(
+                    KinematicAnomalyEvent(
+                        type = KinematicAnomalyType.ABNORMAL_SWERVING,
+                        decelMps2 = behavior.decelerationMps2,
+                        yawDeltaDeg = behavior.yawDeltaDegPerSec
+                    )
+                )
+            }
+            ClassifiedVehicleBehavior.RECKLESS_HIGH_SPEED -> {
+                _kinematicEvents.tryEmit(
+                    KinematicAnomalyEvent(
+                        type = KinematicAnomalyType.RECKLESS_HIGH_SPEED,
+                        decelMps2 = behavior.decelerationMps2,
+                        yawDeltaDeg = behavior.yawDeltaDegPerSec
+                    )
+                )
+            }
+            ClassifiedVehicleBehavior.NORMAL -> Unit
+        }
     }
 
     /**

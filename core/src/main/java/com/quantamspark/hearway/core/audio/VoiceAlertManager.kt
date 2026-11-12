@@ -4,38 +4,48 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
+
+enum class AudioPriorityTier(val rank: Int, val label: String) {
+    P1_IMMEDIATE_OVERRIDE(1, "P1 • Immediate Safety Override"),
+    P2_CRITICAL_HAZARD(2, "P2 • Critical Road Hazard"),
+    P3_V2V_AND_ADVISORY(3, "P3 • V2V / Weather Advisory"),
+    P4_ZERO_TOUCH_PROMPT(4, "P4 • Zero-Touch Bump Prompt")
+}
+
+data class VoiceSpeechState(
+    val isSpeaking: Boolean = false,
+    val priorityTier: AudioPriorityTier = AudioPriorityTier.P3_V2V_AND_ADVISORY,
+    val spokenText: String = ""
+)
 
 class VoiceAlertManager(context: Context) : TextToSpeech.OnInitListener {
 
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private var tts: TextToSpeech? = null
     @Volatile private var isReady = false
 
-    // Holds alerts requested before the TTS engine finishes binding
-    private val pendingSpeechQueue = ConcurrentLinkedQueue<String>()
     private val lastSpokenTimestampMap = ConcurrentHashMap<String, Long>()
+    private var activeFocusRequest: AudioFocusRequest? = null
+    private var currentSpeakingPriority: AudioPriorityTier? = null
 
-    private val focusRequest: AudioFocusRequest? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            .setAcceptsDelayedFocusGain(true)
-            .setOnAudioFocusChangeListener { }
-            .build()
-    } else null
+    private val _speechState = MutableStateFlow(VoiceSpeechState())
+    val speechState: StateFlow<VoiceSpeechState> = _speechState.asStateFlow()
 
     init {
         tts = TextToSpeech(appContext, this)
@@ -44,13 +54,6 @@ class VoiceAlertManager(context: Context) : TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             val engine = tts ?: return
-            engine.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-
             val inLocale = Locale("en", "IN")
             val result = engine.setLanguage(inLocale)
             if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
@@ -58,33 +61,89 @@ class VoiceAlertManager(context: Context) : TextToSpeech.OnInitListener {
             }
 
             engine.setPitch(1.0f)
-            engine.setSpeechRate(1.02f)
+            engine.setSpeechRate(1.04f)
 
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
+                override fun onStart(utteranceId: String?) {
+                    _speechState.value = _speechState.value.copy(isSpeaking = true)
+                }
+
                 override fun onDone(utteranceId: String?) {
                     abandonAudioFocus()
+                    currentSpeakingPriority = null
+                    _speechState.value = VoiceSpeechState(isSpeaking = false)
                 }
+
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     abandonAudioFocus()
+                    currentSpeakingPriority = null
+                    _speechState.value = VoiceSpeechState(isSpeaking = false)
                 }
             })
 
             isReady = true
-            // Flush any speech alerts triggered while TTS was still initializing
-            while (pendingSpeechQueue.isNotEmpty()) {
-                val nextText = pendingSpeechQueue.poll() ?: break
-                executeSpeakInternal(nextText, flush = false)
-            }
         } else {
             Log.e("VoiceAlertManager", "TTS Initialization failed with status: $status")
         }
     }
 
     /**
-     * Speaks a road hazard alert. Set forceImmediate = true when the user taps a "Speak" or "Test" UI button
-     * so the 25-second cooldown is bypassed for manual testing.
+     * Phase 3: 4-Tier Priority Audio Arbitration Matrix:
+     * - P1 (IMMEDIATE_OVERRIDE): Preempts lower-priority speech immediately, exclusive audio ducking, urgent dual chime.
+     * - P2 (CRITICAL_HAZARD): Unmarked speed breakers and severe potholes <= 125m, transient ducking, warning chime.
+     * - P3 (V2V_AND_ADVISORY): V2V learner/swerving advisories, non-critical queueing, soft acoustic ping.
+     * - P4 (ZERO_TOUCH_PROMPT): Passive IMU suspension bump prompts when channel is clear.
+     */
+    fun arbitrateAndSpeak(
+        utteranceKey: String,
+        spokenText: String,
+        priority: AudioPriorityTier,
+        cooldownMs: Long = 18_000L
+    ) {
+        val now = System.currentTimeMillis()
+        val lastSpoken = lastSpokenTimestampMap[utteranceKey] ?: 0L
+        if (priority != AudioPriorityTier.P1_IMMEDIATE_OVERRIDE && (now - lastSpoken) < cooldownMs) {
+            return
+        }
+
+        val currentRank = currentSpeakingPriority?.rank ?: 99
+        if (_speechState.value.isSpeaking && priority.rank > currentRank) {
+            // Drop lower-priority announcements if a higher-priority alert is speaking
+            return
+        }
+
+        lastSpokenTimestampMap[utteranceKey] = now
+        currentSpeakingPriority = priority
+
+        val safeText = if (spokenText.length > 280) spokenText.take(277) + "..." else spokenText
+
+        _speechState.value = VoiceSpeechState(
+            isSpeaking = true,
+            priorityTier = priority,
+            spokenText = safeText
+        )
+
+        val isExclusive = (priority == AudioPriorityTier.P1_IMMEDIATE_OVERRIDE)
+        requestAudioFocus(exclusive = isExclusive)
+        playPriorityChime(priority)
+
+        val queueMode = if (priority.rank <= AudioPriorityTier.P2_CRITICAL_HAZARD.rank) {
+            TextToSpeech.QUEUE_FLUSH
+        } else {
+            TextToSpeech.QUEUE_ADD
+        }
+
+        if (isReady && tts != null) {
+            val params = Bundle().apply {
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+            }
+            tts?.speak(safeText, queueMode, params, utteranceKey)
+        }
+    }
+
+    /**
+     * Backward-compatible helper for legacy hazard calls.
      */
     fun speakHazardAlert(
         hazardId: String,
@@ -94,67 +153,118 @@ class VoiceAlertManager(context: Context) : TextToSpeech.OnInitListener {
         forceImmediate: Boolean = false,
         isCritical: Boolean = false
     ) {
-        val now = System.currentTimeMillis()
-        val lastSpoken = lastSpokenTimestampMap[hazardId] ?: 0L
-        if (!forceImmediate && !isCritical && (now - lastSpoken) < COOLDOWN_MILLIS) {
-            return
+        val priority = if (isCritical || distanceMeters <= 95) {
+            AudioPriorityTier.P1_IMMEDIATE_OVERRIDE
+        } else {
+            AudioPriorityTier.P2_CRITICAL_HAZARD
         }
-        lastSpokenTimestampMap[hazardId] = now
 
         val cleanType = hazardType.replace("_", " ").lowercase(Locale.getDefault())
         val message = if (isCritical || distanceMeters <= 95) {
             "Critical warning! $cleanType $distanceMeters meters ahead. Brake now."
         } else {
-            "Caution. $cleanType $distanceMeters meters ahead. Current speed $speedKmh kilometers per hour."
+            "Caution. $cleanType $distanceMeters meters ahead."
         }
 
-        speakRawText(message, flush = forceImmediate || isCritical)
+        arbitrateAndSpeak(
+            utteranceKey = hazardId,
+            spokenText = message,
+            priority = priority,
+            cooldownMs = if (forceImmediate) 0L else 22_000L
+        )
     }
 
     fun speakRawText(message: String, flush: Boolean = true) {
-        if (!isReady) {
-            pendingSpeechQueue.offer(message)
-            return
-        }
-        executeSpeakInternal(message, flush)
+        arbitrateAndSpeak(
+            utteranceKey = "RAW_${System.currentTimeMillis()}",
+            spokenText = message,
+            priority = if (flush) AudioPriorityTier.P1_IMMEDIATE_OVERRIDE else AudioPriorityTier.P3_V2V_AND_ADVISORY,
+            cooldownMs = 0L
+        )
     }
 
-    private fun executeSpeakInternal(message: String, flush: Boolean) {
-        requestAudioFocus()
-        val params = Bundle().apply {
-            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+    private fun playPriorityChime(priority: AudioPriorityTier) {
+        try {
+            val toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 88)
+            when (priority) {
+                AudioPriorityTier.P1_IMMEDIATE_OVERRIDE -> {
+                    toneGen.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 260)
+                }
+                AudioPriorityTier.P2_CRITICAL_HAZARD -> {
+                    toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 190)
+                }
+                AudioPriorityTier.P3_V2V_AND_ADVISORY -> {
+                    toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
+                }
+                AudioPriorityTier.P4_ZERO_TOUCH_PROMPT -> {
+                    toneGen.startTone(ToneGenerator.TONE_PROP_ACK, 110)
+                }
+            }
+            mainHandler.postDelayed({
+                try {
+                    toneGen.release()
+                } catch (_: Exception) {}
+            }, 320L)
+        } catch (_: Exception) {
+            // Hardware busy fallback
         }
-        val queueMode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-        tts?.speak(message, queueMode, params, "HW_UTT_${System.currentTimeMillis()}")
     }
 
-    private fun requestAudioFocus() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
-            audioManager.requestAudioFocus(focusRequest)
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.requestAudioFocus(
-                null,
-                AudioManager.STREAM_MUSIC,
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-            )
+    private fun requestAudioFocus(exclusive: Boolean) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val focusGain = if (exclusive) {
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                } else {
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                }
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val req = AudioFocusRequest.Builder(focusGain)
+                    .setAudioAttributes(attrs)
+                    .setWillPauseWhenDucked(false)
+                    .build()
+                activeFocusRequest = req
+                audioManager.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                val focusGain = if (exclusive) {
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                } else {
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                }
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(null, AudioManager.STREAM_MUSIC, focusGain)
+            }
+        } catch (_: Exception) {
         }
     }
 
     private fun abandonAudioFocus() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
-            audioManager.abandonAudioFocusRequest(focusRequest)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activeFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(null)
+            }
+        } catch (_: Exception) {
         }
+    }
+
+    fun stopSpeakingImmediately() {
+        tts?.stop()
+        abandonAudioFocus()
+        currentSpeakingPriority = null
+        _speechState.value = VoiceSpeechState(isSpeaking = false)
     }
 
     fun shutdown() {
+        stopSpeakingImmediately()
         runCatching {
-            tts?.stop()
             tts?.shutdown()
         }
-    }
-
-    companion object {
-        private const val COOLDOWN_MILLIS = 25_000L
     }
 }

@@ -2,7 +2,10 @@ package com.quantamspark.hearway.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.quantamspark.hearway.core.audio.AudioPriorityTier
+import com.quantamspark.hearway.core.audio.HandsFreeVoiceTagEngine
 import com.quantamspark.hearway.core.audio.VoiceAlertManager
+import com.quantamspark.hearway.core.audio.VoiceCommandActionType
 import com.quantamspark.hearway.core.data.CorridorCacheRepository
 import com.quantamspark.hearway.core.data.local.HazardEntity
 import com.quantamspark.hearway.core.location.HaversineEngine
@@ -10,6 +13,7 @@ import com.quantamspark.hearway.core.location.LocationTelemetryBus
 import com.quantamspark.hearway.core.location.SpeedGeofenceEngine
 import com.quantamspark.hearway.core.navigation.HearWayRoutingAndSearchEngine
 import com.quantamspark.hearway.core.navigation.PlaceSearchResult
+import com.quantamspark.hearway.core.sensors.KinematicAnomalyType
 import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
 import com.quantamspark.hearway.ui.AnomalyThreatTier
 import com.quantamspark.hearway.ui.HearWayMapLayerMode
@@ -28,6 +32,7 @@ import kotlin.math.roundToInt
 class HearWayViewModel(
     private val repository: CorridorCacheRepository,
     private val voiceAlertManager: VoiceAlertManager,
+    private val voiceTagEngine: HandsFreeVoiceTagEngine,
     private val routingEngine: HearWayRoutingAndSearchEngine,
     private val zeroTouchEngine: ZeroTouchAnomalyAndV2vEngine
 ) : ViewModel() {
@@ -45,7 +50,8 @@ class HearWayViewModel(
         zeroTouchEngine.startPassiveMonitoring()
         observeRepositoryHazards()
         observeLiveHardwareGps()
-        observePassiveImuJolts()
+        observePassiveImuJoltsAndKinematics()
+        observePhase3VoiceAndArbitration()
         seedCleanSpacedNh5Corridor()
         loadInitialRouteAndWeather()
     }
@@ -62,9 +68,6 @@ class HearWayViewModel(
         }
     }
 
-    /**
-     * Seeds 4 well-spaced hazards (>1.5 km apart) along the route with 4-Pillar Trust metadata.
-     */
     fun seedCleanSpacedNh5Corridor() {
         viewModelScope.launch {
             repository.clearAllAnomalyPins()
@@ -163,15 +166,13 @@ class HearWayViewModel(
         }
     }
 
-    /**
-     * Observes Phase 2 Zero-Touch IMU suspension jolts (>1.8g) and automatically logs them.
-     */
-    private fun observePassiveImuJolts() {
+    private fun observePassiveImuJoltsAndKinematics() {
         viewModelScope.launch {
             zeroTouchEngine.liveVerticalGForce.collectLatest { gForce ->
                 _uiState.update { it.copy(liveVerticalGForce = gForce) }
             }
         }
+
         viewModelScope.launch {
             zeroTouchEngine.joltEvents.collectLatest { jolt ->
                 val bannerMsg = String.format(
@@ -195,11 +196,10 @@ class HearWayViewModel(
                 )
 
                 if (_uiState.value.audioAlertsEnabled) {
-                    voiceAlertManager.speakHazardAlert(
-                        hazardId = "IMU_${jolt.timestampMillis}",
-                        hazardType = "Heavy suspension bump logged automatically for fellow drivers",
-                        distanceMeters = 0,
-                        isCritical = false
+                    voiceAlertManager.arbitrateAndSpeak(
+                        utteranceKey = "IMU_${jolt.timestampMillis}",
+                        spokenText = "Heavy suspension bump logged automatically for drivers behind you.",
+                        priority = AudioPriorityTier.P4_ZERO_TOUCH_PROMPT
                     )
                 }
 
@@ -207,6 +207,124 @@ class HearWayViewModel(
                 _uiState.update { it.copy(lastAutoDetectedJoltBanner = null) }
             }
         }
+
+        viewModelScope.launch {
+            zeroTouchEngine.kinematicEvents.collectLatest { event ->
+                when (event.type) {
+                    KinematicAnomalyType.GHOST_BRAKING_CLUSTER -> {
+                        _uiState.update {
+                            it.copy(
+                                lastAutoDetectedJoltBanner = "Pillar 3 Ghost-Braking Logged (${event.decelMps2.roundToInt()} m/s²)"
+                            )
+                        }
+                        delay(4000L)
+                        _uiState.update { it.copy(lastAutoDetectedJoltBanner = null) }
+                    }
+                    KinematicAnomalyType.ABNORMAL_SWERVING -> {
+                        triggerV2vAdvisory(V2vBehaviorType.ABNORMAL_SWERVING)
+                    }
+                    KinematicAnomalyType.RECKLESS_HIGH_SPEED -> {
+                        triggerV2vAdvisory(V2vBehaviorType.RECKLESS_APPROACHING)
+                    }
+                    KinematicAnomalyType.NONE -> Unit
+                }
+            }
+        }
+    }
+
+    /**
+     * Phase 3: Observes Priority Audio Arbitration state & Hands-Free Voice-to-Tag intents.
+     */
+    private fun observePhase3VoiceAndArbitration() {
+        viewModelScope.launch {
+            voiceAlertManager.speechState.collectLatest { speech ->
+                _uiState.update {
+                    it.copy(
+                        isVoiceSpeaking = speech.isSpeaking,
+                        activeAudioPriorityTier = speech.priorityTier,
+                        activeSpokenAlertText = speech.spokenText
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            voiceTagEngine.listenStatus.collectLatest { status ->
+                _uiState.update { it.copy(voiceListenStatus = status) }
+            }
+        }
+
+        viewModelScope.launch {
+            voiceTagEngine.livePartialTranscript.collectLatest { transcript ->
+                _uiState.update { it.copy(liveVoiceTranscript = transcript) }
+            }
+        }
+
+        viewModelScope.launch {
+            voiceTagEngine.parsedCommands.collectLatest { cmd ->
+                val state = _uiState.value
+                when (cmd.actionType) {
+                    VoiceCommandActionType.CONFIRM_EXISTING_HAZARD -> {
+                        val targetId = state.activeCriticalAlertHazard?.entity?.hazardId
+                            ?: state.nearestHazard?.entity?.hazardId
+                        if (targetId != null) {
+                            confirmHazardPlusOne(targetId)
+                        }
+                    }
+
+                    VoiceCommandActionType.DISMISS_ALERT -> {
+                        dismissCriticalAlert()
+                    }
+
+                    VoiceCommandActionType.BROADCAST_V2V_BEACON -> {
+                        val v2vType = when (cmd.v2vCategory) {
+                            "RECKLESS" -> V2vBehaviorType.RECKLESS_APPROACHING
+                            "ABNORMAL" -> V2vBehaviorType.ABNORMAL_SWERVING
+                            else -> V2vBehaviorType.LEARNER_AHEAD
+                        }
+                        triggerV2vAdvisory(v2vType)
+                    }
+
+                    VoiceCommandActionType.PIN_NEW_SURFACE_HAZARD -> {
+                        repository.flagRealLifeOrCommunityHazard(
+                            latitude = state.carLat,
+                            longitude = state.carLon,
+                            hazardType = cmd.hazardType,
+                            severity = cmd.severity,
+                            description = "90% Trust • Hands-Free Voice Tag (${cmd.lanePosition}): \"${cmd.rawTranscript}\"",
+                            isDeveloperPersonalPreference = true
+                        )
+                    }
+                }
+
+                _uiState.update {
+                    it.copy(
+                        lastVoiceTagResultBanner = "🎙️ Voice Intent: \"${cmd.rawTranscript}\" → ${cmd.hazardType}"
+                    )
+                }
+
+                if (_uiState.value.audioAlertsEnabled) {
+                    voiceAlertManager.arbitrateAndSpeak(
+                        utteranceKey = "VOICE_TAG_${System.currentTimeMillis()}",
+                        spokenText = cmd.humanConfirmationSpeech,
+                        priority = AudioPriorityTier.P3_V2V_AND_ADVISORY
+                    )
+                }
+
+                delay(4500L)
+                _uiState.update { it.copy(lastVoiceTagResultBanner = null) }
+            }
+        }
+    }
+
+    fun startHandsFreeVoiceTagging(forConfirmationOnly: Boolean = false) {
+        voiceAlertManager.stopSpeakingImmediately()
+        voiceTagEngine.startHandsFreeListening(forConfirmationOnly)
+    }
+
+    fun triggerSimulatedVoiceTag(forConfirmationOnly: Boolean = false) {
+        voiceAlertManager.stopSpeakingImmediately()
+        voiceTagEngine.simulateNextVoiceCommand(forConfirmationOnly)
     }
 
     fun toggleSearchSheet(expanded: Boolean) {
@@ -227,9 +345,6 @@ class HearWayViewModel(
         }
     }
 
-    /**
-     * Computes road-snapped OSRM route to the chosen destination and pre-caches the 500m corridor.
-     */
     fun selectDestinationAndPreCache(dest: PlaceSearchResult) {
         viewModelScope.launch {
             _uiState.update {
@@ -306,11 +421,11 @@ class HearWayViewModel(
         if (state.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT && state.audioAlertsEnabled) {
             if (criticalAlert != null && criticalAlert.entity.hazardId != lastSpokenHazardId) {
                 lastSpokenHazardId = criticalAlert.entity.hazardId
-                voiceAlertManager.speakHazardAlert(
-                    hazardId = criticalAlert.entity.hazardId,
-                    hazardType = criticalAlert.cleanTitle,
-                    distanceMeters = criticalAlert.distanceMeters.roundToInt(),
-                    isCritical = true
+                val distRounded = criticalAlert.distanceMeters.roundToInt()
+                voiceAlertManager.arbitrateAndSpeak(
+                    utteranceKey = criticalAlert.entity.hazardId,
+                    spokenText = "Caution. ${criticalAlert.cleanTitle} $distRounded meters ahead. Say Confirm to verify.",
+                    priority = AudioPriorityTier.P2_CRITICAL_HAZARD
                 )
             }
         }
@@ -338,10 +453,6 @@ class HearWayViewModel(
         _uiState.update { it.copy(stage = NavigationStage.SETTINGS_SCREEN) }
     }
 
-    /**
-     * High-frequency smooth interpolation along the OSRM road polyline so the vehicle
-     * glides like original Google Maps without 1-second teleporting jumps.
-     */
     fun toggleAutoDriveDemo() {
         if (_uiState.value.isAutoDriveDemoRunning) {
             stopAutoDriveDemo()
@@ -431,16 +542,27 @@ class HearWayViewModel(
                 activeV2vAdvisory = if (nextState) V2vBehaviorType.LEARNER_AHEAD else V2vBehaviorType.NONE
             )
         }
+        if (nextState && _uiState.value.audioAlertsEnabled) {
+            voiceAlertManager.arbitrateAndSpeak(
+                utteranceKey = "V2V_LEARNER_MODE",
+                spokenText = V2vBehaviorType.LEARNER_AHEAD.voiceAnnouncement,
+                priority = AudioPriorityTier.P3_V2V_AND_ADVISORY
+            )
+        }
     }
 
     fun triggerV2vAdvisory(type: V2vBehaviorType) {
         _uiState.update { it.copy(activeV2vAdvisory = type) }
         if (type != V2vBehaviorType.NONE && _uiState.value.audioAlertsEnabled) {
-            voiceAlertManager.speakHazardAlert(
-                hazardId = "V2V_${type.name}",
-                hazardType = type.title,
-                distanceMeters = 150,
-                isCritical = type == V2vBehaviorType.RECKLESS_APPROACHING
+            val priority = if (type == V2vBehaviorType.RECKLESS_APPROACHING) {
+                AudioPriorityTier.P1_IMMEDIATE_OVERRIDE
+            } else {
+                AudioPriorityTier.P3_V2V_AND_ADVISORY
+            }
+            voiceAlertManager.arbitrateAndSpeak(
+                utteranceKey = "V2V_${type.name}",
+                spokenText = type.voiceAnnouncement,
+                priority = priority
             )
         }
     }
@@ -453,11 +575,10 @@ class HearWayViewModel(
         }
         _uiState.update { it.copy(dmsStatus = nextDms) }
         if (nextDms == DmsDriverStatus.MICROSLEEP_CRITICAL && _uiState.value.audioAlertsEnabled) {
-            voiceAlertManager.speakHazardAlert(
-                hazardId = "DMS_MICROSLEEP",
-                hazardType = "Driver Drowsiness Detected. Pull over safely",
-                distanceMeters = 0,
-                isCritical = true
+            voiceAlertManager.arbitrateAndSpeak(
+                utteranceKey = "DMS_MICROSLEEP_${System.currentTimeMillis() / 10000}",
+                spokenText = "Emergency alert. Driver micro sleep detected. Please pull over safely.",
+                priority = AudioPriorityTier.P1_IMMEDIATE_OVERRIDE
             )
         }
     }
@@ -540,5 +661,6 @@ class HearWayViewModel(
     override fun onCleared() {
         super.onCleared()
         zeroTouchEngine.stopPassiveMonitoring()
+        voiceTagEngine.shutdown()
     }
 }

@@ -79,6 +79,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.quantamspark.hearway.core.audio.AudioPriorityTier
+import com.quantamspark.hearway.core.audio.HandsFreeVoiceTagEngine
 import com.quantamspark.hearway.core.audio.VoiceAlertManager
 import com.quantamspark.hearway.core.data.CorridorCacheRepository
 import com.quantamspark.hearway.core.data.local.HearWayDatabase
@@ -104,12 +106,14 @@ import kotlin.math.roundToInt
 class MainActivity : ComponentActivity() {
 
     private lateinit var voiceAlertManager: VoiceAlertManager
+    private lateinit var voiceTagEngine: HandsFreeVoiceTagEngine
     private lateinit var viewModel: HearWayViewModel
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         voiceAlertManager = VoiceAlertManager(applicationContext)
+        voiceTagEngine = HandsFreeVoiceTagEngine(applicationContext)
         val networkMonitor = NetworkMonitor(applicationContext)
         val securityManager = SecurityAndModeManager(applicationContext)
         val database = HearWayDatabase.getInstance(applicationContext)
@@ -127,6 +131,7 @@ class MainActivity : ComponentActivity() {
         viewModel = HearWayViewModel(
             repository = repository,
             voiceAlertManager = voiceAlertManager,
+            voiceTagEngine = voiceTagEngine,
             routingEngine = routingEngine,
             zeroTouchEngine = zeroTouchEngine
         )
@@ -140,6 +145,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::voiceTagEngine.isInitialized) {
+            voiceTagEngine.shutdown()
+        }
         if (::voiceAlertManager.isInitialized) {
             voiceAlertManager.shutdown()
         }
@@ -172,7 +180,8 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
         } else {
             val list = mutableListOf(
                 Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.RECORD_AUDIO
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 list.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -192,6 +201,7 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
                 activeGeofenceMeters = uiState.activeGeofenceMeters,
                 evaluatedHazards = uiState.evaluatedHazards,
                 routeWaypoints = uiState.activeRoute.polylineCoordinates,
+                trafficSegments = uiState.activeRoute.trafficSegments,
                 mapLayerMode = uiState.mapLayerMode,
                 recenterTrigger = uiState.recenterTrigger,
                 onHazardPinClicked = { hazard ->
@@ -233,6 +243,8 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
                     onExitToPreview = { viewModel.returnToRoutePreview() },
                     onToggleAutoDriveDemo = { viewModel.toggleAutoDriveDemo() },
                     onSimulateImuJolt = { viewModel.triggerSimulatedImuJolt() },
+                    onStartVoiceTagging = { viewModel.startHandsFreeVoiceTagging(false) },
+                    onSimulateVoiceTag = { viewModel.triggerSimulatedVoiceTag(false) },
                     onCycleDmsStatus = { viewModel.cycleDmsSimulationState() },
                     onToggleLayerMenu = { viewModel.toggleLayerMenu() },
                     onSelectLayer = { viewModel.selectMapLayerMode(it) },
@@ -271,7 +283,7 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
             }
         }
 
-        // Interactive "Where to?" Destination Search Overlay (Phase 1)
+        // Interactive "Where to?" Destination Search Overlay
         AnimatedVisibility(
             visible = uiState.isSearchSheetExpanded,
             enter = fadeIn(),
@@ -293,7 +305,7 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
             )
         }
 
-        // Stage 3: Zero-Glare Pitch-Black Critical Audio Alert Sheet
+        // Stage 3: Zero-Glare Pitch-Black Critical Audio Alert Sheet + Hands-Free Voice Confirm
         AnimatedVisibility(
             visible = uiState.activeCriticalAlertHazard != null &&
                 uiState.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT,
@@ -304,6 +316,8 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
             uiState.activeCriticalAlertHazard?.let { criticalHazard ->
                 Stage3ZeroGlareCriticalAlertSheet(
                     hazard = criticalHazard,
+                    priorityLabel = uiState.activeAudioPriorityTier.label,
+                    isListeningForVoice = uiState.voiceListenStatus.isListening,
                     onConfirmPlusOne = {
                         viewModel.confirmHazardPlusOne(criticalHazard.entity.hazardId)
                         Toast.makeText(
@@ -311,6 +325,9 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
                             "+1 Confirmed! Community trust score updated.",
                             Toast.LENGTH_SHORT
                         ).show()
+                    },
+                    onVoiceConfirm = {
+                        viewModel.startHandsFreeVoiceTagging(forConfirmationOnly = true)
                     },
                     onDismiss = { viewModel.dismissCriticalAlert() }
                 )
@@ -341,9 +358,6 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
     }
 }
 
-// ============================================================================
-// INTERACTIVE "WHERE TO?" DESTINATION SEARCH MODAL (PHOTON + OSRM)
-// ============================================================================
 @Composable
 fun InteractiveDestinationSearchModal(
     query: String,
@@ -472,9 +486,6 @@ fun InteractiveDestinationSearchModal(
     }
 }
 
-// ============================================================================
-// STAGE 1: GOOGLE MAPS-STYLE DESTINATION SEARCH & 500m CORRIDOR PRE-CACHE
-// ============================================================================
 @Composable
 fun Stage1DestinationAndPreCacheOverlay(
     uiState: HearWayUiState,
@@ -537,7 +548,6 @@ fun Stage1DestinationAndPreCacheOverlay(
                     color = HearWayPalette.DividerSubtle
                 )
 
-                // Tapping Destination opens live Photon + OSRM Search Modal
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -561,7 +571,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "Tap to Search Destination (OSRM Road-Snapped)",
+                                text = "Tap to Search Destination (OSRM + Live Traffic)",
                                 fontSize = 11.sp,
                                 color = HearWayPalette.BrandBlue,
                                 fontWeight = FontWeight.SemiBold
@@ -584,7 +594,6 @@ fun Stage1DestinationAndPreCacheOverlay(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // V2V Learner Mode Toggle + Open-Meteo Weather Risk Chip + Reset Chip
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -653,7 +662,6 @@ fun Stage1DestinationAndPreCacheOverlay(
             }
         }
 
-        // Bottom Card: Route Corridor Pre-Cache + Start Navigation CTA
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -722,7 +730,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "4-Pillar Fusion: OSM + Open-Meteo + Passive IMU Jolts + Crowd Votes",
+                    text = "4-Pillar Fusion: OSM + Open-Meteo + Passive IMU + Bilingual Voice NLU",
                     fontSize = 11.5.sp,
                     color = HearWayPalette.BrandBlue,
                     fontWeight = FontWeight.SemiBold
@@ -751,15 +759,14 @@ fun Stage1DestinationAndPreCacheOverlay(
     }
 }
 
-// ============================================================================
-// STAGE 2: ACTIVE TURN-BY-TURN & PHASE 2 IMU/V2V HIGHWAY COCKPIT
-// ============================================================================
 @Composable
 fun Stage2ActiveHighwayCockpitOverlay(
     uiState: HearWayUiState,
     onExitToPreview: () -> Unit,
     onToggleAutoDriveDemo: () -> Unit,
     onSimulateImuJolt: () -> Unit,
+    onStartVoiceTagging: () -> Unit,
+    onSimulateVoiceTag: () -> Unit,
     onCycleDmsStatus: () -> Unit,
     onToggleLayerMenu: () -> Unit,
     onSelectLayer: (HearWayMapLayerMode) -> Unit,
@@ -774,7 +781,6 @@ fun Stage2ActiveHighwayCockpitOverlay(
                 .padding(horizontal = 14.dp, vertical = 14.dp)
                 .align(Alignment.TopCenter)
         ) {
-            // Top Google Maps Turn-by-Turn Green Highway Signboard
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(
@@ -828,7 +834,6 @@ fun Stage2ActiveHighwayCockpitOverlay(
                             }
                         }
 
-                        // Indoor 60-FPS Auto-Drive Simulator Toggle
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (uiState.isAutoDriveDemoRunning) {
@@ -850,12 +855,44 @@ fun Stage2ActiveHighwayCockpitOverlay(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Interactive Phase 2 Telemetry Pills: IMU G-Force Simulator + DMS + Radar
+                    // Phase 2 & Phase 3 Interactive Telemetry & Voice Pills
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (uiState.voiceListenStatus.isListening) {
+                                Color(0xFFEF4444)
+                            } else {
+                                Color(0xFF1D4ED8)
+                            },
+                            modifier = Modifier.clickable { onStartVoiceTagging() }
+                        ) {
+                            Text(
+                                text = uiState.voiceListenStatus.badgeText,
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFF065F46),
+                            modifier = Modifier.clickable { onSimulateVoiceTag() }
+                        ) {
+                            Text(
+                                text = "🗣️ Demo Voice NLU",
+                                color = Color(0xFFA7F3D0),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = Color(0xFF065F46),
@@ -887,20 +924,38 @@ fun Stage2ActiveHighwayCockpitOverlay(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFF065F46)
-                        ) {
-                            Text(
-                                text = "Radar: ${uiState.activeGeofenceMeters.roundToInt()}m",
-                                color = Color(0xFFA7F3D0),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
                     }
+                }
+            }
+
+            // Phase 3 Live Priority Audio Arbitration & Voice-to-Tag Transcript Banner
+            AnimatedVisibility(
+                visible = uiState.isVoiceSpeaking ||
+                    uiState.liveVoiceTranscript.isNotBlank() ||
+                    uiState.lastVoiceTagResultBanner != null
+            ) {
+                val bannerText = when {
+                    uiState.liveVoiceTranscript.isNotBlank() ->
+                        "🎙️ ${uiState.liveVoiceTranscript}"
+                    uiState.lastVoiceTagResultBanner != null ->
+                        uiState.lastVoiceTagResultBanner
+                    else ->
+                        "🔊 ${uiState.activeAudioPriorityTier.label}: ${uiState.activeSpokenAlertText}"
+                }
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Text(
+                        text = bannerText ?: "",
+                        color = Color(0xFF38BDF8),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
                 }
             }
 
@@ -916,7 +971,7 @@ fun Stage2ActiveHighwayCockpitOverlay(
                     ) {
                         Text(
                             text = banner,
-                            color = Color(0xFF38BDF8),
+                            color = Color(0xFFFEF08A),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
@@ -925,7 +980,7 @@ fun Stage2ActiveHighwayCockpitOverlay(
                 }
             }
 
-            // V2V Behavioral Sub-Banner (Learner / Reckless / Erratic Vehicle Alert)
+            // V2V Behavioral Sub-Banner
             AnimatedVisibility(visible = uiState.activeV2vAdvisory != V2vBehaviorType.NONE) {
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -955,7 +1010,6 @@ fun Stage2ActiveHighwayCockpitOverlay(
             }
         }
 
-        // Layer Switcher Dropdown Card
         AnimatedVisibility(
             visible = uiState.showLayerMenu,
             modifier = Modifier
@@ -991,7 +1045,6 @@ fun Stage2ActiveHighwayCockpitOverlay(
             }
         }
 
-        // Bottom-Left Circular Speedometer
         Surface(
             shape = CircleShape,
             color = Color.White,
@@ -1025,7 +1078,6 @@ fun Stage2ActiveHighwayCockpitOverlay(
             }
         }
 
-        // Right-Side Floating Quick Actions (Recenter, Map Layers, Report Hazard/V2V)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -1063,7 +1115,6 @@ fun Stage2ActiveHighwayCockpitOverlay(
             }
         }
 
-        // Bottom Google Maps ETA & Nearest Hazard Bar
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1120,13 +1171,13 @@ fun Stage2ActiveHighwayCockpitOverlay(
     }
 }
 
-// ============================================================================
-// STAGE 3: ZERO-GLARE PITCH-BLACK AUDIO-FIRST ALERT & CONSENSUS SHEET
-// ============================================================================
 @Composable
 fun Stage3ZeroGlareCriticalAlertSheet(
     hazard: EvaluatedHazardUiModel,
+    priorityLabel: String,
+    isListeningForVoice: Boolean,
     onConfirmPlusOne: () -> Unit,
+    onVoiceConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
     Card(
@@ -1144,17 +1195,17 @@ fun Stage3ZeroGlareCriticalAlertSheet(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "AUDIO-FIRST CRITICAL ALERT",
+                text = "AUDIO-FIRST ALERT • ${priorityLabel.uppercase()}",
                 color = Color(0xFF94A3B8),
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.ExtraBold
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Box(
                 modifier = Modifier
-                    .size(68.dp)
+                    .size(64.dp)
                     .clip(CircleShape)
                     .background(HearWayPalette.ThreatRed),
                 contentAlignment = Alignment.Center
@@ -1163,11 +1214,11 @@ fun Stage3ZeroGlareCriticalAlertSheet(
                     imageVector = Icons.Default.Warning,
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(36.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
                 text = hazard.cleanTitle,
@@ -1194,14 +1245,15 @@ fun Stage3ZeroGlareCriticalAlertSheet(
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color(0xFF111827)
+                color = if (isListeningForVoice) Color(0xFF7F1D1D) else Color(0xFF111827),
+                modifier = Modifier.clickable { onVoiceConfirm() }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -1212,14 +1264,19 @@ fun Stage3ZeroGlareCriticalAlertSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Playing hands-free voice alert...",
+                        text = if (isListeningForVoice) {
+                            "🎙️ Listening: Say \"Confirm\" or \"Haan\"..."
+                        } else {
+                            "🎙️ Tap or Say \"Confirm\" to verify hands-free"
+                        },
                         color = Color(0xFFE2E8F0),
-                        fontSize = 13.sp
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1255,9 +1312,6 @@ fun Stage3ZeroGlareCriticalAlertSheet(
     }
 }
 
-// ============================================================================
-// REPORT ROAD ANOMALY + V2V BEHAVIOR MODAL
-// ============================================================================
 @Composable
 fun ReportAnomalyAndV2vModal(
     targetLat: Double,
