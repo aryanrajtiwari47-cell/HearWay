@@ -12,16 +12,40 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.quantamspark.hearway.core.audio.HandsFreeVoiceTagEngine
 import com.quantamspark.hearway.core.audio.VoiceAlertManager
@@ -44,6 +68,7 @@ import com.quantamspark.hearway.ui.screens.ReportAnomalyAndV2vModal
 import com.quantamspark.hearway.ui.screens.Stage1DestinationAndPreCacheOverlay
 import com.quantamspark.hearway.ui.screens.Stage2ActiveHighwayCockpitOverlay
 import com.quantamspark.hearway.ui.screens.Stage3ZeroGlareCriticalAlertSheet
+import com.quantamspark.hearway.ui.theme.HearWayPalette
 import com.quantamspark.hearway.ui.theme.HearWayTheme
 import com.quantamspark.hearway.ui.viewmodel.HearWayViewModel
 import com.quantamspark.hearway.ui.viewmodel.NavigationStage
@@ -64,7 +89,6 @@ class MainActivity : ComponentActivity() {
         voiceTagEngine = HandsFreeVoiceTagEngine(applicationContext)
         dmsEngine = DriverFatigueAndThermalEngine(applicationContext)
         liveCameraDmsAnalyzer = LiveCameraDmsAnalyzer(applicationContext, dmsEngine)
-        OfflineOutboxSyncWorker.enqueueWhenNetworkAvailable(applicationContext)
 
         val networkMonitor = NetworkMonitor(applicationContext)
         val securityManager = SecurityAndModeManager(applicationContext)
@@ -81,13 +105,17 @@ class MainActivity : ComponentActivity() {
         )
 
         viewModel = HearWayViewModel(
+            context = applicationContext,
             repository = repository,
+            securityManager = securityManager,
             voiceAlertManager = voiceAlertManager,
             voiceTagEngine = voiceTagEngine,
             routingEngine = routingEngine,
             zeroTouchEngine = zeroTouchEngine,
             dmsEngine = dmsEngine
         )
+
+        OfflineOutboxSyncWorker.enqueueWhenNetworkAvailable(applicationContext)
 
         setContent {
             HearWayTheme(darkTheme = false) {
@@ -130,24 +158,27 @@ fun HearWayGoogleMapsRoot(
         }
     }
 
-    LaunchedEffect(Unit) {
+    // Request hardware permissions only AFTER user accepts the Safety & Privacy Consent card
+    LaunchedEffect(uiState.showPrivacyConsentModal) {
+        if (uiState.showPrivacyConsentModal) return@LaunchedEffect
+
         val hasFine = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
-
         val hasCamera = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
 
+        if (hasFine) {
+            HearWayLocationForegroundService.startService(context)
+        }
         if (hasCamera) {
             liveCameraDmsAnalyzer.startFrontCameraDms(lifecycleOwner)
         }
 
-        if (hasFine) {
-            HearWayLocationForegroundService.startService(context)
-        } else {
+        if (!hasFine || !hasCamera) {
             val list = mutableListOf(
                 Manifest.permission.ACCESS_FINE_LOCATION,
                 Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -171,6 +202,7 @@ fun HearWayGoogleMapsRoot(
                 carBearing = uiState.bearingDegrees,
                 activeGeofenceMeters = uiState.activeGeofenceMeters,
                 evaluatedHazards = uiState.evaluatedHazards,
+                nearbyPeerVehicles = uiState.nearbyPeerVehicles,
                 routeWaypoints = uiState.activeRoute.polylineCoordinates,
                 trafficSegments = uiState.activeRoute.trafficSegments,
                 mapLayerMode = uiState.mapLayerMode,
@@ -185,8 +217,7 @@ fun HearWayGoogleMapsRoot(
                 onMapLongClickToFlag = { lat, lon ->
                     viewModel.openReportSheetAt(lat, lon)
                 },
-                modifier = Modifier.fillMaxSize(),
-                nearbyV2vVehicles = uiState.nearbyV2vVehicles
+                modifier = Modifier.fillMaxSize()
             )
         }
 
@@ -252,9 +283,24 @@ fun HearWayGoogleMapsRoot(
             NavigationStage.SETTINGS_SCREEN -> {
                 CleanSettingsScreen(
                     uiState = uiState,
+                    onToggleV2vVisibility = { enabled ->
+                        viewModel.toggleV2vVehicleVisibility(enabled)
+                        Toast.makeText(
+                            context,
+                            if (enabled) "V2V Vehicle Visibility ON" else "V2V Vehicle Visibility OFF (Hazards remain permanent)",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
                     onToggleAudio = { viewModel.toggleAudioAlerts(it) },
                     onToggleOffline = { viewModel.toggleOfflineMode(it) },
-                    onToggleVehicleVisibility = { viewModel.toggleVehicleVisibility(it) },
+                    onToggleCsvRecording = {
+                        val msg = viewModel.toggleCsvDriveRecording()
+                        Toast.makeText(context, "ML Logger: $msg", Toast.LENGTH_SHORT).show()
+                    },
+                    onTagMlEvent = { label ->
+                        viewModel.tagGroundTruthMlEvent(label)
+                        Toast.makeText(context, "Tagged: $label", Toast.LENGTH_SHORT).show()
+                    },
                     onClearAllPins = {
                         viewModel.clearAllHazardsFromDatabase()
                         Toast.makeText(context, "All anomaly tags wiped!", Toast.LENGTH_SHORT).show()
@@ -332,6 +378,97 @@ fun HearWayGoogleMapsRoot(
                     Toast.makeText(context, "V2V Beacon Broadcasted (60s TTL)", Toast.LENGTH_SHORT).show()
                 }
             )
+        }
+
+        // First-Launch Driver Safety & On-Device Privacy Consent Overlay
+        AnimatedVisibility(
+            visible = uiState.showPrivacyConsentModal,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            FirstLaunchSafetyAndPrivacyConsentOverlay(
+                onAccept = { viewModel.acceptPrivacyConsent() }
+            )
+        }
+    }
+}
+
+@Composable
+fun FirstLaunchSafetyAndPrivacyConsentOverlay(
+    onAccept: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xE6060911))
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(22.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = HearWayPalette.BrandBlue,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "HearWay Driver Safety & Privacy",
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = HearWayPalette.TextPrimary
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                listOf(
+                    "Eyes on the Road: Always mount your device securely and rely on hands-free audio alerts while driving.",
+                    "100% On-Device Camera DMS: Front-camera eye & yawn landmarks run strictly in volatile RAM. No video or photos are ever saved or uploaded.",
+                    "Anonymous Telemetry & Control: Pothole jolts and location vectors use an anonymous device hash, and you can toggle V2V vehicle visibility anytime in Settings."
+                ).forEach { bullet ->
+                    Row(
+                        modifier = Modifier.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = Color(0xFF16A34A),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = bullet,
+                            fontSize = 13.sp,
+                            color = HearWayPalette.TextSecondary
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Button(
+                    onClick = onAccept,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = HearWayPalette.BrandBlue)
+                ) {
+                    Text(
+                        text = "Agree & Start Safe Navigation",
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
     }
 }

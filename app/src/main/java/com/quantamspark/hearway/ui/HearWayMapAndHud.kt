@@ -25,6 +25,7 @@ import com.quantamspark.hearway.core.data.local.HazardEntity
 import com.quantamspark.hearway.core.navigation.TrafficRouteSegment
 import com.quantamspark.hearway.core.network.V2vBeaconDto
 import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
+import com.quantamspark.hearway.ui.viewmodel.NearbyPeerVehicleUiModel
 import org.maplibre.android.MapLibre
 import org.maplibre.android.annotations.IconFactory
 import org.maplibre.android.annotations.Marker
@@ -203,6 +204,7 @@ fun HearWayLiveMapCanvas(
     onHazardPinClicked: (EvaluatedHazardUiModel) -> Unit,
     onMapLongClickToFlag: (Double, Double) -> Unit,
     modifier: Modifier = Modifier,
+    nearbyPeerVehicles: List<NearbyPeerVehicleUiModel> = emptyList(),
     nearbyV2vVehicles: List<V2vBeaconDto> = emptyList()
 ) {
     val context = LocalContext.current
@@ -371,25 +373,42 @@ fun HearWayLiveMapCanvas(
     }
 
     // Update V2V Peer Vehicle Markers on Mesh
-    LaunchedEffect(mapInstance, nearbyV2vVehicles) {
+    LaunchedEffect(mapInstance, nearbyPeerVehicles, nearbyV2vVehicles) {
         val map = mapInstance ?: return@LaunchedEffect
         peerVehicleMarkersList.forEach { map.removeMarker(it) }
         peerVehicleMarkersList.clear()
 
         val iconFactory = IconFactory.getInstance(context)
-        nearbyV2vVehicles.forEach { peer ->
-            val peerBitmap = createPeerVehicleMarkerBitmap(
-                behaviorType = peer.behaviorType,
-                speedKmh = peer.speedKmh,
-                distanceMeters = peer.distanceMeters
-            )
-            val marker = map.addMarker(
-                MarkerOptions()
-                    .position(LatLng(peer.latitude, peer.longitude))
-                    .icon(iconFactory.fromBitmap(peerBitmap))
-                    .title("V2V: ${peer.behaviorType} (${peer.speedKmh.roundToInt()} km/h)")
-            )
-            peerVehicleMarkersList.add(marker)
+        if (nearbyPeerVehicles.isNotEmpty()) {
+            nearbyPeerVehicles.forEach { peer ->
+                val peerBitmap = createPeerVehicleMarkerBitmap(
+                    behaviorType = peer.behaviorType,
+                    speedKmh = peer.speedKmh.toDouble(),
+                    distanceMeters = peer.distanceMeters.toDouble()
+                )
+                val marker = map.addMarker(
+                    MarkerOptions()
+                        .position(LatLng(peer.latitude, peer.longitude))
+                        .icon(iconFactory.fromBitmap(peerBitmap))
+                        .title("V2V: ${peer.behaviorType} (${peer.speedKmh} km/h)")
+                )
+                peerVehicleMarkersList.add(marker)
+            }
+        } else {
+            nearbyV2vVehicles.forEach { peer ->
+                val peerBitmap = createPeerVehicleMarkerBitmap(
+                    behaviorType = peer.behaviorType,
+                    speedKmh = peer.speedKmh,
+                    distanceMeters = peer.distanceMeters
+                )
+                val marker = map.addMarker(
+                    MarkerOptions()
+                        .position(LatLng(peer.latitude, peer.longitude))
+                        .icon(iconFactory.fromBitmap(peerBitmap))
+                        .title("V2V: ${peer.behaviorType} (${peer.speedKmh.roundToInt()} km/h)")
+                )
+                peerVehicleMarkersList.add(marker)
+            }
         }
     }
 

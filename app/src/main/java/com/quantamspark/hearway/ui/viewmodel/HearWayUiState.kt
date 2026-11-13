@@ -50,8 +50,24 @@ enum class V2vBehaviorType(
         subtitle = "Speed > 110 km/h + Rapid Lane Cuts • Hold left lane",
         badgeColor = Color(0xFFEF4444),
         voiceAnnouncement = "Critical alert. High speed reckless vehicle approaching. Hold left lane."
+    ),
+    NORMAL_PEER_VISIBLE(
+        title = "Connected Vehicle Ahead",
+        subtitle = "Broadcasting safe highway speed & heading vector",
+        badgeColor = Color(0xFF0284C7),
+        voiceAnnouncement = "Connected vehicle on your corridor ahead."
     )
 }
+
+data class NearbyPeerVehicleUiModel(
+    val vehicleHash: String,
+    val latitude: Double,
+    val longitude: Double,
+    val bearingDegrees: Float,
+    val speedKmh: Int,
+    val distanceMeters: Int,
+    val behaviorType: String
+)
 
 enum class DmsDriverStatus(val label: String, val isWarning: Boolean) {
     ATTENTIVE("DMS: Eyes on Road (EAR 0.31)", false),
@@ -118,7 +134,16 @@ data class HearWayUiState(
     // V2V Behavioral Sentinel & Peer Mesh
     val isBroadcastingLearnerMode: Boolean = false,
     val activeV2vAdvisory: V2vBehaviorType = V2vBehaviorType.NONE,
+
+    // Privacy Consent & ML 50Hz CSV Data Collection State
+    val showPrivacyConsentModal: Boolean = true,
+    val isCsvDatasetLogging: Boolean = false,
+    val csvLoggedSamplesCount: Int = 0,
+    val lastCsvStatusToast: String? = null,
+
+    val v2vVehicleVisibilityEnabled: Boolean = true,
     val isVehicleVisibilityOn: Boolean = true,
+    val nearbyPeerVehicles: List<NearbyPeerVehicleUiModel> = emptyList(),
     val nearbyV2vVehicles: List<V2vBeaconDto> = emptyList(),
 
     // Settings

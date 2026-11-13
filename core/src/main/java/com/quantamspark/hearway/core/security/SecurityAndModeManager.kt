@@ -31,6 +31,11 @@ class SecurityAndModeManager(context: Context) {
     )
     val v2vVisibilityEnabled: StateFlow<Boolean> = _v2vVisibilityEnabled.asStateFlow()
 
+    private val _hasAcceptedPrivacyConsent = MutableStateFlow(
+        prefs.getBoolean("has_accepted_privacy_consent", false)
+    )
+    val hasAcceptedPrivacyConsent: StateFlow<Boolean> = _hasAcceptedPrivacyConsent.asStateFlow()
+
     val anonymousDeviceHash: String by lazy { getOrCreateDeviceVoterHash() }
 
     private fun loadSavedMode(): HearWayOperationalMode {
@@ -47,13 +52,14 @@ class SecurityAndModeManager(context: Context) {
         _operationalMode.value = mode
     }
 
-    /**
-     * Controls whether this vehicle broadcasts its live position to other HearWay vehicles.
-     * Note: Static road hazard markers remain permanently active and are NEVER disabled by this toggle.
-     */
     fun setV2vVehicleVisibility(enabled: Boolean) {
         prefs.edit().putBoolean("v2v_vehicle_visibility_enabled", enabled).apply()
         _v2vVisibilityEnabled.value = enabled
+    }
+
+    fun acceptPrivacyAndTelemetryConsent() {
+        prefs.edit().putBoolean("has_accepted_privacy_consent", true).apply()
+        _hasAcceptedPrivacyConsent.value = true
     }
 
     private fun getOrCreateDeviceVoterHash(): String {

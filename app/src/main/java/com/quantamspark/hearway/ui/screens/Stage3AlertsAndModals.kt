@@ -368,7 +368,9 @@ fun CleanSettingsScreen(
     uiState: HearWayUiState,
     onToggleAudio: (Boolean) -> Unit,
     onToggleOffline: (Boolean) -> Unit,
-    onToggleVehicleVisibility: (Boolean) -> Unit = {},
+    onToggleV2vVisibility: (Boolean) -> Unit = {},
+    onToggleCsvRecording: () -> Unit = {},
+    onTagMlEvent: (String) -> Unit = {},
     onClearAllPins: () -> Unit,
     onRestoreNh5Corridor: () -> Unit,
     onBack: () -> Unit
@@ -440,7 +442,7 @@ fun CleanSettingsScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Switch(
                         checked = uiState.isVehicleVisibilityOn,
-                        onCheckedChange = onToggleVehicleVisibility,
+                        onCheckedChange = onToggleV2vVisibility,
                         colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF0284C7))
                     )
                 }
@@ -482,6 +484,88 @@ fun CleanSettingsScreen(
                         tint = Color(0xFF16A34A),
                         modifier = Modifier.size(24.dp)
                     )
+                }
+
+                Divider(modifier = Modifier.padding(vertical = 8.dp))
+
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("50 Hz IMU ML Logger", fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (uiState.isCsvDatasetLogging) Color(0xFFFEE2E2) else Color(0xFFF1F5F9)
+                                ) {
+                                    Text(
+                                        text = if (uiState.isCsvDatasetLogging) "REC: ${uiState.csvLoggedSamplesCount} SAMPLES" else "STANDBY",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (uiState.isCsvDatasetLogging) Color(0xFFDC2626) else Color(0xFF64748B),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Records orientation-normalized IMU streams to CSV for 1D-CNN Model 1 training.",
+                                fontSize = 12.sp,
+                                color = HearWayPalette.TextSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Button(
+                            onClick = onToggleCsvRecording,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (uiState.isCsvDatasetLogging) Color(0xFFDC2626) else HearWayPalette.BrandBlue
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                if (uiState.isCsvDatasetLogging) "Stop CSV" else "Start CSV",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (uiState.isCsvDatasetLogging) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            "Tap to tag active 1.5s drive window:",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = HearWayPalette.TextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("POTHOLE", "SPEED_BREAKER", "HARD_BRAKE", "ROUGH_PATCH").forEach { label ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFFF3F4F6),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { onTagMlEvent(label) }
+                                ) {
+                                    Text(
+                                        text = label.replace("_", " "),
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF1F2937),
+                                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Divider(modifier = Modifier.padding(vertical = 8.dp))

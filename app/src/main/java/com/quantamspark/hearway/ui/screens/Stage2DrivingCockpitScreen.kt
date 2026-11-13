@@ -740,7 +740,7 @@ fun Phase4AndroidAutoSplitScreenCockpit(
                 onHazardPinClicked = {},
                 onMapLongClickToFlag = { _, _ -> },
                 modifier = Modifier.fillMaxSize(),
-                nearbyV2vVehicles = uiState.nearbyV2vVehicles
+                nearbyPeerVehicles = uiState.nearbyPeerVehicles
             )
 
             Surface(

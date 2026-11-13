@@ -158,6 +158,7 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
     fun stopPassiveMonitoring() {
         sensorManager.unregisterListener(this)
         csvDataLogger.stopLoggingSession()
+        mlRoadClassifier.close()
     }
 
     fun updateVehicleContext(lat: Double, lon: Double, speedKmh: Float) {

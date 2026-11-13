@@ -1,5 +1,6 @@
 package com.quantamspark.hearway.ui.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.quantamspark.hearway.core.audio.AudioPriorityTier
@@ -15,6 +16,8 @@ import com.quantamspark.hearway.core.location.LocationTelemetryBus
 import com.quantamspark.hearway.core.location.SpeedGeofenceEngine
 import com.quantamspark.hearway.core.navigation.HearWayRoutingAndSearchEngine
 import com.quantamspark.hearway.core.navigation.PlaceSearchResult
+import com.quantamspark.hearway.core.network.OfflineOutboxSyncWorker
+import com.quantamspark.hearway.core.security.SecurityAndModeManager
 import com.quantamspark.hearway.core.sensors.KinematicAnomalyType
 import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
 import com.quantamspark.hearway.ui.AnomalyThreatTier
@@ -33,7 +36,9 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class HearWayViewModel(
+    context: Context,
     private val repository: CorridorCacheRepository,
+    private val securityManager: SecurityAndModeManager,
     private val voiceAlertManager: VoiceAlertManager,
     private val voiceTagEngine: HandsFreeVoiceTagEngine,
     private val routingEngine: HearWayRoutingAndSearchEngine,
@@ -41,19 +46,25 @@ class HearWayViewModel(
     private val dmsEngine: DriverFatigueAndThermalEngine
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(HearWayUiState())
+    private val appContext = context.applicationContext
+
+    private val _uiState = MutableStateFlow(
+        HearWayUiState(
+            v2vVehicleVisibilityEnabled = securityManager.v2vVisibilityEnabled.value,
+            showPrivacyConsentModal = !securityManager.hasAcceptedPrivacyConsent.value
+        )
+    )
     val uiState: StateFlow<HearWayUiState> = _uiState.asStateFlow()
 
     private var rawHazards: List<HazardEntity> = emptyList()
     private var dismissedHazardId: String? = null
     private var lastSpokenHazardId: String? = null
+    private val announcedPeerVehicleHashes = mutableSetOf<String>()
     private var autoDriveJob: Job? = null
     private var searchDebounceJob: Job? = null
-    private var v2vMeshJob: Job? = null
-    private val announcedV2vPeerHashes = mutableSetOf<String>()
+    private var v2vConnectorJob: Job? = null
 
     init {
-        _uiState.update { it.copy(isVehicleVisibilityOn = repository.isV2vVisibilityEnabled.value) }
         zeroTouchEngine.startPassiveMonitoring()
         dmsEngine.startBackgroundMonitoring()
         observeRepositoryHazards()
@@ -61,14 +72,162 @@ class HearWayViewModel(
         observePassiveImuJoltsAndKinematics()
         observePhase3VoiceAndArbitration()
         observePhase4DmsAndThermalEngine()
+        observeCsvLoggerTelemetry()
+        startLiveV2vMeshConnectorLoop()
         seedCleanSpacedNh5Corridor()
         loadInitialRouteAndWeather()
-        startV2vMeshConnector()
     }
 
     private fun isValidCoordinate(lat: Double, lon: Double): Boolean {
         if (abs(lat) < 0.001 && abs(lon) < 0.001) return false
         return lat in -90.0..90.0 && lon in -180.0..180.0
+    }
+
+    fun acceptPrivacyConsent() {
+        securityManager.acceptPrivacyAndTelemetryConsent()
+        _uiState.update { it.copy(showPrivacyConsentModal = false) }
+    }
+
+    private fun observeCsvLoggerTelemetry() {
+        viewModelScope.launch {
+            zeroTouchEngine.csvDataLogger.isLogging.collectLatest { logging ->
+                _uiState.update { it.copy(isCsvDatasetLogging = logging) }
+            }
+        }
+        viewModelScope.launch {
+            zeroTouchEngine.csvDataLogger.loggedRowCount.collectLatest { count ->
+                _uiState.update { it.copy(csvLoggedSamplesCount = count) }
+            }
+        }
+    }
+
+    fun toggleCsvDriveRecording(): String {
+        val info = zeroTouchEngine.csvDataLogger.toggleLoggingSession()
+        _uiState.update { it.copy(lastCsvStatusToast = info) }
+        return info
+    }
+
+    fun tagGroundTruthMlEvent(label: String) {
+        zeroTouchEngine.csvDataLogger.tagImmediateRoadEvent(label)
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(lastAutoDetectedJoltBanner = "📊 ML CSV Tagged: $label (1.5s window)")
+            }
+            delay(2500L)
+            _uiState.update { it.copy(lastAutoDetectedJoltBanner = null) }
+        }
+    }
+
+    private fun startLiveV2vMeshConnectorLoop() {
+        v2vConnectorJob?.cancel()
+        v2vConnectorJob = viewModelScope.launch {
+            while (isActive) {
+                val state = _uiState.value
+                if (!state.forceOfflineSqliteMode && isValidCoordinate(state.carLat, state.carLon)) {
+                    if (state.v2vVehicleVisibilityEnabled) {
+                        val myBehavior = when {
+                            state.activeV2vAdvisory == V2vBehaviorType.RECKLESS_APPROACHING -> "RECKLESS"
+                            state.activeV2vAdvisory == V2vBehaviorType.ABNORMAL_SWERVING -> "ABNORMAL_SWERVING"
+                            state.isBroadcastingLearnerMode -> "LEARNER"
+                            else -> "VISIBLE_VEHICLE"
+                        }
+                        repository.broadcastV2vBeaconToMesh(
+                            latitude = state.carLat,
+                            longitude = state.carLon,
+                            bearingDegrees = state.bearingDegrees,
+                            speedKmh = state.speedKmh,
+                            behaviorType = myBehavior,
+                            forceVisibleOverride = true
+                        )
+                    }
+
+                    val remotePeers = repository.pollNearbyV2vBeacons(
+                        latitude = state.carLat,
+                        longitude = state.carLon,
+                        bearingDegrees = state.bearingDegrees
+                    )
+
+                    val mappedPeers = remotePeers.map { dto ->
+                        NearbyPeerVehicleUiModel(
+                            vehicleHash = dto.vehicleHash,
+                            latitude = dto.latitude,
+                            longitude = dto.longitude,
+                            bearingDegrees = dto.bearingDegrees.toFloat(),
+                            speedKmh = dto.speedKmh.roundToInt(),
+                            distanceMeters = dto.distanceMeters.roundToInt(),
+                            behaviorType = dto.behaviorType
+                        )
+                    }
+
+                    val closestPeer = mappedPeers.firstOrNull()
+                    if (closestPeer != null) {
+                        val inferredAdvisory = when (closestPeer.behaviorType.uppercase()) {
+                            "RECKLESS" -> V2vBehaviorType.RECKLESS_APPROACHING
+                            "ABNORMAL_SWERVING" -> V2vBehaviorType.ABNORMAL_SWERVING
+                            "LEARNER" -> V2vBehaviorType.LEARNER_AHEAD
+                            else -> V2vBehaviorType.NORMAL_PEER_VISIBLE
+                        }
+
+                        _uiState.update {
+                            it.copy(
+                                nearbyPeerVehicles = mappedPeers,
+                                activeV2vAdvisory = inferredAdvisory
+                            )
+                        }
+
+                        if (announcedPeerVehicleHashes.add(closestPeer.vehicleHash) &&
+                            state.audioAlertsEnabled
+                        ) {
+                            val priority = if (inferredAdvisory == V2vBehaviorType.RECKLESS_APPROACHING) {
+                                AudioPriorityTier.P1_IMMEDIATE_OVERRIDE
+                            } else {
+                                AudioPriorityTier.P3_V2V_AND_ADVISORY
+                            }
+                            voiceAlertManager.arbitrateAndSpeak(
+                                utteranceKey = "PEER_${closestPeer.vehicleHash}",
+                                spokenText = "${inferredAdvisory.title} at ${closestPeer.distanceMeters} meters.",
+                                priority = priority
+                            )
+                        }
+                    } else {
+                        // Bug fix: clear stale peer banner when peers move out of 500m range
+                        announcedPeerVehicleHashes.clear()
+                        _uiState.update {
+                            it.copy(
+                                nearbyPeerVehicles = emptyList(),
+                                activeV2vAdvisory = if (it.isBroadcastingLearnerMode) {
+                                    V2vBehaviorType.LEARNER_AHEAD
+                                } else {
+                                    V2vBehaviorType.NONE
+                                }
+                            )
+                        }
+                    }
+                }
+                delay(3_500L)
+            }
+        }
+    }
+
+    fun toggleV2vVehicleVisibility(enabled: Boolean) {
+        securityManager.setV2vVehicleVisibility(enabled)
+        _uiState.update {
+            it.copy(
+                v2vVehicleVisibilityEnabled = enabled,
+                isBroadcastingLearnerMode = if (!enabled) false else it.isBroadcastingLearnerMode
+            )
+        }
+        viewModelScope.launch {
+            val s = _uiState.value
+            repository.broadcastV2vBeaconToMesh(
+                latitude = s.carLat,
+                longitude = s.carLon,
+                bearingDegrees = s.bearingDegrees,
+                speedKmh = s.speedKmh,
+                behaviorType = if (enabled) "VISIBLE_VEHICLE" else "HIDDEN",
+                forceVisibleOverride = enabled
+            )
+        }
     }
 
     private fun loadInitialRouteAndWeather() {
@@ -95,7 +254,7 @@ class HearWayViewModel(
                 Triple(
                     30.7220 to 76.7180,
                     "SEVERE_POTHOLE" to "CRITICAL",
-                    "91% Trust • 4 Vertical Z-Axis Suspension Jolts + Voice Tag: Left Lane"
+                    "91% Trust • 4 Vertical Gravity-Normalized IMU Jolts + Voice Tag: Left Lane"
                 ),
                 Triple(
                     30.7510 to 76.6680,
@@ -192,23 +351,19 @@ class HearWayViewModel(
                 )
                 _uiState.update { it.copy(lastAutoDetectedJoltBanner = bannerMsg) }
 
-                repository.flagRealLifeOrCommunityHazard(
+                repository.recordPassiveImuSuspensionJolt(
                     latitude = jolt.latitude,
                     longitude = jolt.longitude,
-                    hazardType = jolt.inferredHazardType,
-                    severity = if (jolt.peakGForce >= 2.1f) "CRITICAL" else "HIGH",
-                    description = String.format(
-                        "88%% Trust • Passive IMU %.2fg Z-Axis Jolt at %d km/h",
-                        jolt.peakGForce,
-                        jolt.speedKmhAtImpact.roundToInt()
-                    ),
-                    isDeveloperPersonalPreference = true
+                    peakGForce = jolt.peakGForce,
+                    speedKmh = jolt.speedKmhAtImpact,
+                    inferredHazardType = jolt.inferredHazardType
                 )
+                OfflineOutboxSyncWorker.enqueueWhenNetworkAvailable(appContext)
 
                 if (_uiState.value.audioAlertsEnabled) {
                     voiceAlertManager.arbitrateAndSpeak(
                         utteranceKey = "IMU_${jolt.timestampMillis}",
-                        spokenText = "Heavy suspension bump logged automatically for drivers behind you.",
+                        spokenText = "Heavy suspension bump logged permanently to highway corridor.",
                         priority = AudioPriorityTier.P4_ZERO_TOUCH_PROMPT
                     )
                 }
@@ -222,6 +377,11 @@ class HearWayViewModel(
             zeroTouchEngine.kinematicEvents.collectLatest { event ->
                 when (event.type) {
                     KinematicAnomalyType.GHOST_BRAKING_CLUSTER -> {
+                        repository.recordGhostBrakingCluster(
+                            latitude = event.latitude,
+                            longitude = event.longitude,
+                            decelMps2 = event.decelMps2
+                        )
                         _uiState.update {
                             it.copy(
                                 lastAutoDetectedJoltBanner = "Pillar 3 Ghost-Braking Logged (${event.decelMps2.roundToInt()} m/s²)"
@@ -301,6 +461,7 @@ class HearWayViewModel(
                             description = "90% Trust • Hands-Free Voice Tag (${cmd.lanePosition}): \"${cmd.rawTranscript}\"",
                             isDeveloperPersonalPreference = true
                         )
+                        OfflineOutboxSyncWorker.enqueueWhenNetworkAvailable(appContext)
                     }
                 }
 
@@ -324,9 +485,6 @@ class HearWayViewModel(
         }
     }
 
-    /**
-     * Phase 4: Observes Background DMS EAR/MAR + Thermal protection events.
-     */
     private fun observePhase4DmsAndThermalEngine() {
         viewModelScope.launch {
             dmsEngine.dmsTelemetry.collectLatest { snap ->
@@ -360,103 +518,7 @@ class HearWayViewModel(
                 }
 
                 if (alert.shouldBroadcastAbnormalV2v) {
-                    _uiState.update {
-                        it.copy(activeV2vAdvisory = V2vBehaviorType.ABNORMAL_SWERVING)
-                    }
-                    viewModelScope.launch {
-                        repository.broadcastV2vBeaconToMesh(
-                            latitude = _uiState.value.carLat,
-                            longitude = _uiState.value.carLon,
-                            bearingDegrees = _uiState.value.bearingDegrees,
-                            speedKmh = _uiState.value.speedKmh,
-                            behaviorType = "SWERVING"
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private fun startV2vMeshConnector() {
-        if (v2vMeshJob?.isActive == true) return
-        v2vMeshJob = viewModelScope.launch {
-            while (isActive) {
-                delay(4000L) // Poll & broadcast every 4 seconds
-                val currentState = _uiState.value
-                if (!currentState.isVehicleVisibilityOn || currentState.forceOfflineSqliteMode) {
-                    if (currentState.nearbyV2vVehicles.isNotEmpty()) {
-                        _uiState.update { it.copy(nearbyV2vVehicles = emptyList()) }
-                    }
-                    continue
-                }
-
-                val lat = currentState.carLat
-                val lon = currentState.carLon
-                val bearing = currentState.bearingDegrees
-                val speed = currentState.speedKmh
-
-                if (!isValidCoordinate(lat, lon)) continue
-
-                val behaviorType = when {
-                    currentState.isBroadcastingLearnerMode -> "LEARNER"
-                    currentState.activeV2vAdvisory == V2vBehaviorType.RECKLESS_APPROACHING -> "RECKLESS"
-                    currentState.activeV2vAdvisory == V2vBehaviorType.ABNORMAL_SWERVING -> "SWERVING"
-                    else -> "CONNECTED_CRUISER"
-                }
-
-                // 1. Broadcast this vehicle's presence to the highway V2V mesh
-                repository.broadcastV2vBeaconToMesh(
-                    latitude = lat,
-                    longitude = lon,
-                    bearingDegrees = bearing,
-                    speedKmh = speed,
-                    behaviorType = behaviorType
-                )
-
-                // 2. Poll for other visible vehicles in the 500m forward highway sector
-                val peers = repository.pollNearbyV2vBeacons(
-                    latitude = lat,
-                    longitude = lon,
-                    bearingDegrees = bearing
-                )
-
-                _uiState.update { it.copy(nearbyV2vVehicles = peers) }
-
-                // 3. Audio & Visual Notification Mode when vehicles appear
-                if (currentState.audioAlertsEnabled) {
-                    peers.firstOrNull()?.let { peer ->
-                        val peerKey = "${peer.vehicleHash}_${peer.behaviorType}"
-                        if (!announcedV2vPeerHashes.contains(peerKey)) {
-                            announcedV2vPeerHashes.add(peerKey)
-                            if (announcedV2vPeerHashes.size > 20) {
-                                announcedV2vPeerHashes.clear()
-                                announcedV2vPeerHashes.add(peerKey)
-                            }
-                            when {
-                                peer.behaviorType.contains("RECKLESS", ignoreCase = true) -> {
-                                    voiceAlertManager.arbitrateAndSpeak(
-                                        utteranceKey = "V2V_ALERT_$peerKey",
-                                        spokenText = "Warning: Reckless vehicle detected ${peer.distanceMeters.roundToInt()} meters ahead on your highway corridor.",
-                                        priority = AudioPriorityTier.P1_IMMEDIATE_OVERRIDE
-                                    )
-                                }
-                                peer.behaviorType.contains("LEARNER", ignoreCase = true) -> {
-                                    voiceAlertManager.arbitrateAndSpeak(
-                                        utteranceKey = "V2V_ALERT_$peerKey",
-                                        spokenText = "Advisory: Learner driver vehicle ${peer.distanceMeters.roundToInt()} meters ahead.",
-                                        priority = AudioPriorityTier.P3_V2V_AND_ADVISORY
-                                    )
-                                }
-                                else -> {
-                                    voiceAlertManager.arbitrateAndSpeak(
-                                        utteranceKey = "V2V_ALERT_$peerKey",
-                                        spokenText = "Connected vehicle ${peer.distanceMeters.roundToInt()} meters ahead moving at ${peer.speedKmh.roundToInt()} kilometers per hour.",
-                                        priority = AudioPriorityTier.P3_V2V_AND_ADVISORY
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    triggerV2vAdvisory(V2vBehaviorType.ABNORMAL_SWERVING)
                 }
             }
         }
@@ -695,22 +757,24 @@ class HearWayViewModel(
 
     fun toggleLearnerBroadcastMode() {
         val nextState = !_uiState.value.isBroadcastingLearnerMode
+        if (nextState && !_uiState.value.v2vVehicleVisibilityEnabled) {
+            toggleV2vVehicleVisibility(true)
+        }
         _uiState.update {
             it.copy(
                 isBroadcastingLearnerMode = nextState,
                 activeV2vAdvisory = if (nextState) V2vBehaviorType.LEARNER_AHEAD else V2vBehaviorType.NONE
             )
         }
-        if (nextState) {
-            viewModelScope.launch {
-                repository.broadcastV2vBeaconToMesh(
-                    latitude = _uiState.value.carLat,
-                    longitude = _uiState.value.carLon,
-                    bearingDegrees = _uiState.value.bearingDegrees,
-                    speedKmh = _uiState.value.speedKmh,
-                    behaviorType = "LEARNER"
-                )
-            }
+        viewModelScope.launch {
+            val s = _uiState.value
+            repository.broadcastV2vBeaconToMesh(
+                latitude = s.carLat,
+                longitude = s.carLon,
+                bearingDegrees = s.bearingDegrees,
+                speedKmh = s.speedKmh,
+                behaviorType = if (nextState) "LEARNER" else "VISIBLE_VEHICLE"
+            )
         }
         if (nextState && _uiState.value.audioAlertsEnabled) {
             voiceAlertManager.arbitrateAndSpeak(
@@ -723,36 +787,34 @@ class HearWayViewModel(
 
     fun triggerV2vAdvisory(type: V2vBehaviorType) {
         _uiState.update { it.copy(activeV2vAdvisory = type) }
-        viewModelScope.launch {
-            repository.broadcastV2vBeaconToMesh(
-                latitude = _uiState.value.carLat,
-                longitude = _uiState.value.carLon,
-                bearingDegrees = _uiState.value.bearingDegrees,
-                speedKmh = _uiState.value.speedKmh,
-                behaviorType = type.name
-            )
-        }
-        if (type != V2vBehaviorType.NONE && _uiState.value.audioAlertsEnabled) {
-            val priority = if (type == V2vBehaviorType.RECKLESS_APPROACHING) {
-                AudioPriorityTier.P1_IMMEDIATE_OVERRIDE
-            } else {
-                AudioPriorityTier.P3_V2V_AND_ADVISORY
-            }
-            voiceAlertManager.arbitrateAndSpeak(
-                utteranceKey = "V2V_${type.name}",
-                spokenText = type.voiceAnnouncement,
-                priority = priority
-            )
-        }
-    }
-
-    fun toggleVehicleVisibility(enabled: Boolean) {
-        repository.setV2vVisibilityEnabled(enabled)
-        _uiState.update { it.copy(isVehicleVisibilityOn = enabled) }
-        if (!enabled) {
-            _uiState.update { it.copy(nearbyV2vVehicles = emptyList()) }
+        val state = _uiState.value
+        if (type != V2vBehaviorType.NONE) {
             viewModelScope.launch {
-                repository.removeV2vBeaconFromMesh()
+                val code = when (type) {
+                    V2vBehaviorType.RECKLESS_APPROACHING -> "RECKLESS"
+                    V2vBehaviorType.ABNORMAL_SWERVING -> "ABNORMAL_SWERVING"
+                    V2vBehaviorType.LEARNER_AHEAD -> "LEARNER"
+                    else -> "VISIBLE_VEHICLE"
+                }
+                repository.broadcastV2vBeaconToMesh(
+                    latitude = state.carLat,
+                    longitude = state.carLon,
+                    bearingDegrees = state.bearingDegrees,
+                    speedKmh = state.speedKmh,
+                    behaviorType = code
+                )
+            }
+            if (state.audioAlertsEnabled) {
+                val priority = if (type == V2vBehaviorType.RECKLESS_APPROACHING) {
+                    AudioPriorityTier.P1_IMMEDIATE_OVERRIDE
+                } else {
+                    AudioPriorityTier.P3_V2V_AND_ADVISORY
+                }
+                voiceAlertManager.arbitrateAndSpeak(
+                    utteranceKey = "V2V_${type.name}",
+                    spokenText = type.voiceAnnouncement,
+                    priority = priority
+                )
             }
         }
     }
@@ -804,6 +866,7 @@ class HearWayViewModel(
                 description = notes.ifBlank { "90% Trust • Driver Verified Report + IMU Locked" },
                 isDeveloperPersonalPreference = isDevPin
             )
+            OfflineOutboxSyncWorker.enqueueWhenNetworkAvailable(appContext)
             _uiState.update { it.copy(showReportBottomSheet = false) }
         }
     }
@@ -811,6 +874,7 @@ class HearWayViewModel(
     fun confirmHazardPlusOne(hazardId: String) {
         viewModelScope.launch {
             repository.confirmHazardByUpcomingDriver(hazardId)
+            OfflineOutboxSyncWorker.enqueueWhenNetworkAvailable(appContext)
             dismissedHazardId = hazardId
             _uiState.update { it.copy(activeCriticalAlertHazard = null) }
         }
@@ -838,7 +902,7 @@ class HearWayViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        v2vMeshJob?.cancel()
+        v2vConnectorJob?.cancel()
         zeroTouchEngine.stopPassiveMonitoring()
         dmsEngine.stopBackgroundMonitoring()
         voiceTagEngine.shutdown()
