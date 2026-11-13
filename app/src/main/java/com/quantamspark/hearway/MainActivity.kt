@@ -21,15 +21,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.core.content.ContextCompat
 import com.quantamspark.hearway.core.audio.HandsFreeVoiceTagEngine
 import com.quantamspark.hearway.core.audio.VoiceAlertManager
 import com.quantamspark.hearway.core.data.CorridorCacheRepository
 import com.quantamspark.hearway.core.data.local.HearWayDatabase
 import com.quantamspark.hearway.core.dms.DriverFatigueAndThermalEngine
+import com.quantamspark.hearway.core.dms.LiveCameraDmsAnalyzer
 import com.quantamspark.hearway.core.location.HearWayLocationForegroundService
 import com.quantamspark.hearway.core.navigation.HearWayRoutingAndSearchEngine
 import com.quantamspark.hearway.core.network.NetworkMonitor
+import com.quantamspark.hearway.core.network.OfflineOutboxSyncWorker
 import com.quantamspark.hearway.core.network.RetrofitClient
 import com.quantamspark.hearway.core.security.SecurityAndModeManager
 import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
@@ -51,6 +54,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var voiceAlertManager: VoiceAlertManager
     private lateinit var voiceTagEngine: HandsFreeVoiceTagEngine
     private lateinit var dmsEngine: DriverFatigueAndThermalEngine
+    private lateinit var liveCameraDmsAnalyzer: LiveCameraDmsAnalyzer
     private lateinit var viewModel: HearWayViewModel
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,6 +63,9 @@ class MainActivity : ComponentActivity() {
         voiceAlertManager = VoiceAlertManager(applicationContext)
         voiceTagEngine = HandsFreeVoiceTagEngine(applicationContext)
         dmsEngine = DriverFatigueAndThermalEngine(applicationContext)
+        liveCameraDmsAnalyzer = LiveCameraDmsAnalyzer(applicationContext, dmsEngine)
+        OfflineOutboxSyncWorker.enqueueWhenNetworkAvailable(applicationContext)
+
         val networkMonitor = NetworkMonitor(applicationContext)
         val securityManager = SecurityAndModeManager(applicationContext)
         val database = HearWayDatabase.getInstance(applicationContext)
@@ -84,13 +91,17 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             HearWayTheme(darkTheme = false) {
-                HearWayGoogleMapsRoot(viewModel = viewModel)
+                HearWayGoogleMapsRoot(
+                    viewModel = viewModel,
+                    liveCameraDmsAnalyzer = liveCameraDmsAnalyzer
+                )
             }
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::liveCameraDmsAnalyzer.isInitialized) liveCameraDmsAnalyzer.shutdown()
         if (::dmsEngine.isInitialized) dmsEngine.stopBackgroundMonitoring()
         if (::voiceTagEngine.isInitialized) voiceTagEngine.shutdown()
         if (::voiceAlertManager.isInitialized) voiceAlertManager.shutdown()
@@ -98,8 +109,12 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
+fun HearWayGoogleMapsRoot(
+    viewModel: HearWayViewModel,
+    liveCameraDmsAnalyzer: LiveCameraDmsAnalyzer
+) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsState()
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -110,6 +125,9 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
         ) {
             HearWayLocationForegroundService.startService(context)
         }
+        if (perms[Manifest.permission.CAMERA] == true) {
+            liveCameraDmsAnalyzer.startFrontCameraDms(lifecycleOwner)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -118,13 +136,23 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
             Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
 
+        val hasCamera = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (hasCamera) {
+            liveCameraDmsAnalyzer.startFrontCameraDms(lifecycleOwner)
+        }
+
         if (hasFine) {
             HearWayLocationForegroundService.startService(context)
         } else {
             val list = mutableListOf(
                 Manifest.permission.ACCESS_FINE_LOCATION,
                 Manifest.permission.ACCESS_COARSE_LOCATION,
-                Manifest.permission.RECORD_AUDIO
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.CAMERA
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 list.add(Manifest.permission.POST_NOTIFICATIONS)

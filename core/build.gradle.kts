@@ -66,8 +66,18 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.google.android.gms:play-services-location:21.3.0")
 
-    // LiteRT / TensorFlow Lite CPU Runtime for 1D-CNN IMU Classifier (Model 1 & Model 2)
+    // Model 1 & 2: LiteRT / TensorFlow Lite CPU Runtime for 1D-CNN IMU Classifier
     implementation("org.tensorflow:tensorflow-lite:2.16.1")
+
+    // Model 3: CameraX + On-Device Face Landmark/Contour Detection (5-10 FPS DMS)
+    val cameraXVersion = "1.3.4"
+    api("androidx.camera:camera-core:$cameraXVersion")
+    api("androidx.camera:camera-camera2:$cameraXVersion")
+    api("androidx.camera:camera-lifecycle:$cameraXVersion")
+    api("com.google.mlkit:face-detection:16.1.7")
+
+    // Offline Dead-Zone Outbox Sync Worker
+    api("androidx.work:work-runtime-ktx:2.9.1")
 
     // Room Local SQLite Corridor Cache
     val roomVersion = "2.6.1"

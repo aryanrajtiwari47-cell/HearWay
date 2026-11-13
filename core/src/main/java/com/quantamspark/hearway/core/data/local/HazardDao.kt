@@ -18,6 +18,12 @@ interface HazardDao {
     @Query("SELECT * FROM corridor_hazards")
     suspend fun getAllActiveHazardsSnapshot(): List<HazardEntity>
 
+    @Query("SELECT * FROM corridor_hazards WHERE is_synced_to_cloud = 0")
+    suspend fun getUnsyncedHazardsSnapshot(): List<HazardEntity>
+
+    @Query("UPDATE corridor_hazards SET is_synced_to_cloud = 1 WHERE hazard_id = :hazardId")
+    suspend fun markHazardSyncedToCloud(hazardId: String)
+
     @Query("SELECT * FROM corridor_hazards WHERE hazard_id = :hazardId LIMIT 1")
     suspend fun getHazardById(hazardId: String): HazardEntity?
 
@@ -32,6 +38,7 @@ interface HazardDao {
         UPDATE corridor_hazards 
         SET confirmations_count = confirmations_count + 1,
             is_verified = CASE WHEN (confirmations_count + 1) >= 3 THEN 1 ELSE is_verified END,
+            is_synced_to_cloud = 0,
             updated_at = :updatedAt
         WHERE hazard_id = :hazardId
         """
@@ -43,6 +50,7 @@ interface HazardDao {
         UPDATE corridor_hazards 
         SET imu_jolt_count = imu_jolt_count + 1,
             is_verified = CASE WHEN (imu_jolt_count + 1) >= 2 THEN 1 ELSE is_verified END,
+            is_synced_to_cloud = 0,
             updated_at = :updatedAt
         WHERE hazard_id = :hazardId
         """
@@ -53,6 +61,7 @@ interface HazardDao {
         """
         UPDATE corridor_hazards 
         SET ghost_brake_count = ghost_brake_count + 1,
+            is_synced_to_cloud = 0,
             updated_at = :updatedAt
         WHERE hazard_id = :hazardId
         """
