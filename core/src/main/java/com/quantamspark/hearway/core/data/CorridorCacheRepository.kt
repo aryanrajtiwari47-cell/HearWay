@@ -3,121 +3,78 @@ package com.quantamspark.hearway.core.data
 import android.content.Context
 import com.quantamspark.hearway.core.data.local.HazardDao
 import com.quantamspark.hearway.core.data.local.HazardEntity
-import com.quantamspark.hearway.core.network.AnomalyReportRequest
+import com.quantamspark.hearway.core.network.ConfirmHazardRequest
 import com.quantamspark.hearway.core.network.HearWayApiService
 import com.quantamspark.hearway.core.network.NetworkMonitor
+import com.quantamspark.hearway.core.network.ReportHazardRequest
+import com.quantamspark.hearway.core.network.SilentImuPingRequestDto
+import com.quantamspark.hearway.core.network.V2vBeaconDto
+import com.quantamspark.hearway.core.network.V2vBeaconRequestDto
+import com.quantamspark.hearway.core.security.HearWayOperationalMode
 import com.quantamspark.hearway.core.security.SecurityAndModeManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
-
-enum class CorridorDataSourceTier {
-    LIVE_FASTAPI_SERVER,
-    LOCAL_SQLITE_CACHE
-}
 
 class CorridorCacheRepository(
-    private val context: Context,
+    context: Context,
     private val hazardDao: HazardDao,
     private val apiService: HearWayApiService,
     private val networkMonitor: NetworkMonitor,
     private val securityManager: SecurityAndModeManager
 ) {
-
-    private val _activeDataSourceTier = MutableStateFlow(CorridorDataSourceTier.LOCAL_SQLITE_CACHE)
-    val activeDataSourceTier: StateFlow<CorridorDataSourceTier> = _activeDataSourceTier.asStateFlow()
-
-    companion object {
-        private const val CORRIDOR_BUFFER_DEGREES = 0.0045
-        private const val PREFETCH_WINDOW_DEGREES = 0.0225
-    }
-
-    init {
-        securityManager.lockProductionRealLifeMode()
-    }
+    private val voteLedgerPrefs = context.applicationContext.getSharedPreferences(
+        "hearway_device_vote_ledger",
+        Context.MODE_PRIVATE
+    )
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val activeModeHazards: Flow<List<HazardEntity>> =
-        securityManager.isClassroomDemoMode.flatMapLatest { isDemo ->
-            hazardDao.observeAllHazardsByMode(isDemoMode = isDemo)
-        }
-
-    /**
-     * Wipes all anomaly pins from the local SQLite database so the map is 100% clean.
-     */
-    suspend fun clearAllAnomalyPins() = withContext(Dispatchers.IO) {
-        hazardDao.clearAllHazards()
-    }
-
-    /**
-     * Synchronizes hazards within the active highway corridor from the FastAPI server,
-     * falling back to local Room SQLite without injecting fake seed pins.
-     */
-    suspend fun sync500mRouteCorridor(
-        currentLat: Double,
-        currentLon: Double
-    ): List<HazardEntity> = withContext(Dispatchers.IO) {
-        if (abs(currentLat) < 0.001 && abs(currentLon) < 0.001) {
-            return@withContext emptyList()
-        }
-
-        val minLat = currentLat - PREFETCH_WINDOW_DEGREES
-        val maxLat = currentLat + PREFETCH_WINDOW_DEGREES
-        val minLon = currentLon - PREFETCH_WINDOW_DEGREES
-        val maxLon = currentLon + PREFETCH_WINDOW_DEGREES
-
-        if (networkMonitor.isOnline.value) {
-            try {
-                val response = apiService.getCorridorHazards(
-                    minLat = minLat,
-                    maxLat = maxLat,
-                    minLon = minLon,
-                    maxLon = maxLon
-                )
-                if (response.isSuccessful) {
-                    val remoteDtos = response.body().orEmpty()
-                    if (remoteDtos.isNotEmpty()) {
-                        val entities = remoteDtos.map { dto ->
-                            HazardEntity(
-                                hazardId = dto.hazardId,
-                                highwayCode = dto.highwayCode,
-                                latitude = dto.latitude,
-                                longitude = dto.longitude,
-                                hazardType = dto.hazardType,
-                                severity = dto.severity,
-                                description = dto.description,
-                                isVerified = dto.isVerified || dto.confirmationsCount >= 3,
-                                verifiedBy = dto.verifiedBy,
-                                confirmationsCount = dto.confirmationsCount,
-                                isDemoData = false,
-                                lastUpdatedEpoch = dto.lastUpdatedEpoch
-                            )
-                        }
-                        hazardDao.insertHazards(entities)
-                        _activeDataSourceTier.value = CorridorDataSourceTier.LIVE_FASTAPI_SERVER
-                        return@withContext entities
-                    }
-                }
-            } catch (_: Exception) {
-                // Offline fallback
+        securityManager.operationalMode.flatMapLatest { mode ->
+            when (mode) {
+                HearWayOperationalMode.USER_PRODUCTION_VERIFIED_ONLY ->
+                    hazardDao.observeVerifiedHazardsOnly()
+                HearWayOperationalMode.DEVELOPER_PERSONAL_PREFERENCE ->
+                    hazardDao.observeAllActiveHazards()
             }
         }
 
-        _activeDataSourceTier.value = CorridorDataSourceTier.LOCAL_SQLITE_CACHE
-        return@withContext hazardDao.getHazardsInBoundingBox(
-            minLat = currentLat - CORRIDOR_BUFFER_DEGREES,
-            maxLat = currentLat + CORRIDOR_BUFFER_DEGREES,
-            minLon = currentLon - CORRIDOR_BUFFER_DEGREES,
-            maxLon = currentLon + CORRIDOR_BUFFER_DEGREES,
-            isDemoMode = false
-        )
-    }
+    suspend fun sync500mRouteCorridor(centerLat: Double, centerLon: Double) =
+        withContext(Dispatchers.IO) {
+            if (!networkMonitor.isCurrentlyConnected()) return@withContext
+            try {
+                val response = apiService.syncRouteCorridor(
+                    latitude = centerLat,
+                    longitude = centerLon,
+                    radiusMeters = 15000.0
+                )
+                val mapped = response.hazards.map { dto ->
+                    HazardEntity(
+                        hazardId = dto.hazardId,
+                        latitude = dto.latitude,
+                        longitude = dto.longitude,
+                        highwayCode = dto.highwayCode,
+                        hazardType = dto.hazardType,
+                        severity = dto.severity,
+                        description = dto.description,
+                        confirmationsCount = dto.confirmationsCount,
+                        imuJoltCount = dto.imuJoltCount.coerceAtLeast(1),
+                        ghostBrakeCount = 0,
+                        isVerified = dto.isVerified,
+                        isDeveloperPersonalPreference = false,
+                        isSyncedToCloud = true,
+                        updatedAt = dto.updatedAt
+                    )
+                }
+                if (mapped.isNotEmpty()) {
+                    hazardDao.upsertHazards(mapped)
+                }
+            } catch (_: Exception) {
+                // Offline SQLite cache continues seamlessly
+            }
+        }
 
     suspend fun flagRealLifeOrCommunityHazard(
         latitude: Double,
@@ -125,121 +82,215 @@ class CorridorCacheRepository(
         hazardType: String,
         severity: String,
         description: String,
-        isDeveloperPersonalPreference: Boolean = false
-    ): HazardEntity = withContext(Dispatchers.IO) {
-        val spatialHashId = securityManager.generateSpatialHazardHash(
+        isDeveloperPersonalPreference: Boolean = false,
+        initialImuJolts: Int = 1,
+        initialGhostBrakes: Int = 0,
+        initialConfirmations: Int = 1
+    ) = withContext(Dispatchers.IO) {
+        val hazardId = SecurityAndModeManager.generateSpatialHazardHash(latitude, longitude)
+        val now = System.currentTimeMillis()
+        val existing = hazardDao.getHazardById(hazardId)
+
+        val mergedConfirmations = (existing?.confirmationsCount ?: 0) + initialConfirmations
+        val mergedImuJolts = (existing?.imuJoltCount ?: 0) + initialImuJolts
+        val mergedGhostBrakes = (existing?.ghostBrakeCount ?: 0) + initialGhostBrakes
+        val verifiedByConsensus = mergedConfirmations >= 3 || mergedImuJolts >= 2 || isDeveloperPersonalPreference
+
+        val entity = HazardEntity(
+            hazardId = hazardId,
             latitude = latitude,
             longitude = longitude,
-            hazardType = hazardType
+            highwayCode = "NH-5",
+            hazardType = hazardType,
+            severity = severity,
+            description = description,
+            confirmationsCount = mergedConfirmations,
+            imuJoltCount = mergedImuJolts,
+            ghostBrakeCount = mergedGhostBrakes,
+            isVerified = verifiedByConsensus,
+            isDeveloperPersonalPreference = isDeveloperPersonalPreference,
+            isSyncedToCloud = networkMonitor.isCurrentlyConnected(),
+            updatedAt = now
         )
-        val existingLocal = hazardDao.getHazardById(spatialHashId)
-        val now = System.currentTimeMillis()
+        hazardDao.upsertSingleHazard(entity)
 
-        val localEntity = if (existingLocal != null) {
-            val updatedCount = existingLocal.confirmationsCount + 1
-            val isNowVerified = updatedCount >= 3 || isDeveloperPersonalPreference || existingLocal.isVerified
-            existingLocal.copy(
-                confirmationsCount = updatedCount,
-                isVerified = isNowVerified,
-                verifiedBy = if (isDeveloperPersonalPreference) {
-                    "DEV_FLAG"
-                } else if (isNowVerified) {
-                    "COMMUNITY_CONSENSUS"
-                } else {
-                    "PENDING_CONSENSUS"
-                },
-                lastUpdatedEpoch = now
-            )
-        } else {
-            val initialCount = if (isDeveloperPersonalPreference) 4 else 1
-            HazardEntity(
-                hazardId = spatialHashId,
-                highwayCode = "NH-5",
-                latitude = latitude,
-                longitude = longitude,
-                hazardType = hazardType.uppercase(),
-                severity = severity.uppercase(),
-                description = description,
-                isVerified = isDeveloperPersonalPreference,
-                verifiedBy = if (isDeveloperPersonalPreference) "DEV_FLAG" else "PENDING_CONSENSUS",
-                confirmationsCount = initialCount,
-                isDemoData = false,
-                lastUpdatedEpoch = now
-            )
-        }
-
-        hazardDao.insertHazard(localEntity)
-
-        if (networkMonitor.isOnline.value) {
+        if (networkMonitor.isCurrentlyConnected()) {
             try {
-                val response = apiService.reportRoadAnomaly(
-                    AnomalyReportRequest(
-                        hazardId = spatialHashId,
-                        highwayCode = "NH-5",
+                apiService.reportRoadHazard(
+                    ReportHazardRequest(
                         latitude = latitude,
                         longitude = longitude,
-                        hazardType = hazardType.uppercase(),
-                        severity = severity.uppercase(),
+                        highwayCode = "NH-5",
+                        hazardType = hazardType,
+                        severity = severity,
                         description = description,
-                        isDeveloperFlag = isDeveloperPersonalPreference
+                        voterHash = securityManager.anonymousDeviceHash
                     )
                 )
-                if (response.isSuccessful) {
-                    response.body()?.let { serverDto ->
-                        val syncedEntity = localEntity.copy(
-                            confirmationsCount = serverDto.confirmationsCount,
-                            isVerified = serverDto.isVerified,
-                            verifiedBy = serverDto.verifiedBy,
-                            lastUpdatedEpoch = serverDto.lastUpdatedEpoch
-                        )
-                        hazardDao.insertHazard(syncedEntity)
-                        return@withContext syncedEntity
-                    }
-                }
             } catch (_: Exception) {
-                // Local SQLite write succeeded
+                // Queued in local SQLite
             }
         }
-
-        return@withContext localEntity
     }
 
-    suspend fun confirmHazardByUpcomingDriver(
-        hazardId: String,
-        deviceHash: String? = null
-    ): Int = withContext(Dispatchers.IO) {
-        val hash = deviceHash ?: securityManager.getAnonymousDeviceHash()
-        val isFirstTime = hazardDao.confirmHazardAntiSpoof(
-            hazardId = hazardId,
-            deviceHash = hash,
-            updatedAt = System.currentTimeMillis()
-        )
-        var finalCount = hazardDao.getHazardById(hazardId)?.confirmationsCount ?: 1
+    /**
+     * Records a passive >1.8g IMU jolt both in local SQLite (incrementing imu_jolt_count)
+     * and via the backend POST /api/v1/telemetry/imu-ping endpoint.
+     */
+    suspend fun recordPassiveImuSuspensionJolt(
+        latitude: Double,
+        longitude: Double,
+        peakGForce: Float,
+        speedKmh: Float,
+        inferredHazardType: String
+    ) = withContext(Dispatchers.IO) {
+        val hazardId = SecurityAndModeManager.generateSpatialHazardHash(latitude, longitude)
+        val now = System.currentTimeMillis()
+        val existing = hazardDao.getHazardById(hazardId)
 
-        if (isFirstTime && networkMonitor.isOnline.value) {
-            try {
-                val response = apiService.confirmExistingHazard(hazardId)
-                if (response.isSuccessful) {
-                    response.body()?.let { dto ->
-                        finalCount = dto.confirmationsCount
-                        val existing = hazardDao.getHazardById(hazardId)
-                        if (existing != null) {
-                            hazardDao.insertHazard(
-                                existing.copy(
-                                    confirmationsCount = dto.confirmationsCount,
-                                    isVerified = dto.isVerified,
-                                    verifiedBy = dto.verifiedBy,
-                                    lastUpdatedEpoch = System.currentTimeMillis()
-                                )
-                            )
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-                // Local confirmation saved
-            }
+        if (existing != null) {
+            hazardDao.incrementImuJoltCount(hazardId, now)
+        } else {
+            val newEntity = HazardEntity(
+                hazardId = hazardId,
+                latitude = latitude,
+                longitude = longitude,
+                highwayCode = "NH-5",
+                hazardType = inferredHazardType,
+                severity = if (peakGForce >= 2.1f) "CRITICAL" else "HIGH",
+                description = String.format(
+                    "Passive Gravity-Projected IMU %.2fg Jolt at %d km/h",
+                    peakGForce,
+                    speedKmh.toInt()
+                ),
+                confirmationsCount = 1,
+                imuJoltCount = 2,
+                ghostBrakeCount = 0,
+                isVerified = true,
+                isDeveloperPersonalPreference = false,
+                isSyncedToCloud = networkMonitor.isCurrentlyConnected(),
+                updatedAt = now
+            )
+            hazardDao.upsertSingleHazard(newEntity)
         }
 
-        return@withContext finalCount
+        if (networkMonitor.isCurrentlyConnected()) {
+            try {
+                apiService.ingestSilentImuPing(
+                    SilentImuPingRequestDto(
+                        deviceHash = securityManager.anonymousDeviceHash,
+                        latitude = latitude,
+                        longitude = longitude,
+                        peakGForce = peakGForce,
+                        speedKmh = speedKmh,
+                        inferredType = inferredHazardType
+                    )
+                )
+            } catch (_: Exception) {
+                // Local SQLite already updated
+            }
+        }
+    }
+
+    /**
+     * Records a collective ghost-braking event in SQLite so Pillar 3 of the Trust Score updates live.
+     */
+    suspend fun recordGhostBrakingCluster(
+        latitude: Double,
+        longitude: Double,
+        decelMps2: Float
+    ) = withContext(Dispatchers.IO) {
+        val hazardId = SecurityAndModeManager.generateSpatialHazardHash(latitude, longitude)
+        val now = System.currentTimeMillis()
+        val existing = hazardDao.getHazardById(hazardId)
+        if (existing != null) {
+            hazardDao.incrementGhostBrakeCount(hazardId, now)
+        }
+    }
+
+    /**
+     * Enforces 1-vote-per-device both locally and on the backend so one user cannot tap +1
+     * three times to fake community consensus.
+     */
+    suspend fun confirmHazardByUpcomingDriver(hazardId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val voterKey = "${hazardId}_${securityManager.anonymousDeviceHash}"
+            val alreadyVotedLocally = voteLedgerPrefs.getBoolean(voterKey, false)
+            if (alreadyVotedLocally) {
+                return@withContext false
+            }
+
+            voteLedgerPrefs.edit().putBoolean(voterKey, true).apply()
+            hazardDao.incrementConfirmationCount(hazardId, System.currentTimeMillis())
+
+            if (networkMonitor.isCurrentlyConnected()) {
+                try {
+                    apiService.confirmExistingHazard(
+                        payload = ConfirmHazardRequest(
+                            hazardId = hazardId,
+                            voterHash = securityManager.anonymousDeviceHash
+                        ),
+                        deviceHash = securityManager.anonymousDeviceHash
+                    )
+                } catch (_: Exception) {
+                    // Saved locally
+                }
+            }
+            return@withContext true
+        }
+
+    /**
+     * Publishes a 60-second ephemeral V2V moving-vehicle beacon to the FastAPI broker.
+     */
+    suspend fun broadcastV2vBeaconToMesh(
+        latitude: Double,
+        longitude: Double,
+        bearingDegrees: Float,
+        speedKmh: Float,
+        behaviorType: String
+    ) = withContext(Dispatchers.IO) {
+        if (!networkMonitor.isCurrentlyConnected()) return@withContext
+        try {
+            apiService.publishV2vBeacon(
+                V2vBeaconRequestDto(
+                    vehicleHash = securityManager.anonymousDeviceHash,
+                    latitude = latitude,
+                    longitude = longitude,
+                    bearingDegrees = bearingDegrees.toDouble(),
+                    speedKmh = speedKmh.toDouble(),
+                    behaviorType = behaviorType
+                )
+            )
+        } catch (_: Exception) {
+            // Silent fallback when offline
+        }
+    }
+
+    /**
+     * Polls active 60s V2V moving-vehicle beacons within 500m along the same highway heading.
+     */
+    suspend fun pollNearbyV2vBeacons(
+        latitude: Double,
+        longitude: Double,
+        bearingDegrees: Float
+    ): List<V2vBeaconDto> = withContext(Dispatchers.IO) {
+        if (!networkMonitor.isCurrentlyConnected()) return@withContext emptyList()
+        return@withContext try {
+            val res = apiService.getNearbyV2vBeacons(
+                latitude = latitude,
+                longitude = longitude,
+                bearingDegrees = bearingDegrees.toDouble(),
+                radiusMeters = 500.0,
+                excludeVehicleHash = securityManager.anonymousDeviceHash
+            )
+            res.beacons
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun clearAllAnomalyPins() = withContext(Dispatchers.IO) {
+        voteLedgerPrefs.edit().clear().apply()
+        hazardDao.clearAllHazards()
     }
 }

@@ -42,6 +42,8 @@ class NetworkMonitor(context: Context) {
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    fun isCurrentlyConnected(): Boolean = checkCurrentConnectivity()
+
     fun unregister() {
         runCatching {
             connectivityManager.unregisterNetworkCallback(networkCallback)

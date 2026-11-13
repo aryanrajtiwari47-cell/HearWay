@@ -202,4 +202,33 @@ class HearWayCoreAlgorithmsTest {
         assertTrue("Normal mouth MAR ($normalMar) must be < 0.25", normalMar < 0.25f)
         assertTrue("Yawn MAR ($yawningMar) must exceed 0.60 threshold", yawningMar > 0.60f)
     }
+
+    // ========================================================================
+    // 7. Orientation-Independent 3D Gravity-Vector Projection Tests (Pass 2)
+    // ========================================================================
+    @Test
+    fun `gravity projection measures identical vertical jolt whether phone is flat or upright in cradle`() {
+        // Case A: Phone lying flat on console (Gravity along Z = 9.81, pothole impact along Z = 12.5)
+        val flatProjection = ZeroTouchAnomalyAndV2vEngine.projectOntoGravityAxis(
+            vx = 0f, vy = 0f, vz = 12.5f,
+            gx = 0f, gy = 0f, gz = 9.81f
+        )
+
+        // Case B: Phone mounted upright 90-degrees in dashboard cradle (Gravity along Y = 9.81, impact along Y = 12.5)
+        val uprightProjection = ZeroTouchAnomalyAndV2vEngine.projectOntoGravityAxis(
+            vx = 0f, vy = 12.5f, vz = 0f,
+            gx = 0f, gy = 9.81f, gz = 0f
+        )
+
+        // Case C: Phone tilted 45-degrees in windshield holder
+        val invSqrt2 = 0.70710677f
+        val tiltedProjection = ZeroTouchAnomalyAndV2vEngine.projectOntoGravityAxis(
+            vx = 0f, vy = 12.5f * invSqrt2, vz = 12.5f * invSqrt2,
+            gx = 0f, gy = 9.81f * invSqrt2, gz = 9.81f * invSqrt2
+        )
+
+        assertEquals(12.5f, flatProjection, 0.02f)
+        assertEquals(flatProjection, uprightProjection, 0.02f)
+        assertEquals(flatProjection, tiltedProjection, 0.02f)
+    }
 }

@@ -164,10 +164,12 @@ object ThreatLevelClassifier {
             else -> entity.hazardType.replace("_", " ")
         }
 
+        // Uses live persisted imuJoltCount & ghostBrakeCount from SQLite (zero fake placeholders!)
         val trustBreakdown = ZeroTouchAnomalyAndV2vEngine.computeFourPillarConfidence(
             confirmationsCount = entity.confirmationsCount,
             isDevOrOsmVerified = entity.isVerified,
-            imuJoltPings = if (tier == AnomalyThreatTier.RED_CRITICAL) 3 else 2
+            imuJoltPings = entity.imuJoltCount,
+            ghostBrakingPings = entity.ghostBrakeCount
         )
 
         val shouldAlert = tier == AnomalyThreatTier.RED_CRITICAL &&

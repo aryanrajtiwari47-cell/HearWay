@@ -56,23 +56,25 @@ enum class KinematicAnomalyType {
 
 data class KinematicAnomalyEvent(
     val type: KinematicAnomalyType,
-    val decelMps2: Float = 0f,
-    val yawDeltaDeg: Float = 0f
+    val speedKmh: Float,
+    val decelMps2: Float,
+    val yawDegPerSec: Float,
+    val latitude: Double,
+    val longitude: Double
 )
 
 class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
 
     private val sensorManager =
         context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-    private val linearAccelSensor: Sensor? =
-        sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
-            ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-    private val gyroSensor: Sensor? =
-        sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val gravitySensor: Sensor? =
         sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
-
-    private val drivingBehaviorAnalyzer = DrivingBehaviorAnalyzer()
+    private val linearAccelSensor: Sensor? =
+        sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+    private val rawAccelSensor: Sensor? =
+        sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val gyroSensor: Sensor? =
+        sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
 
     private val _joltEvents = MutableSharedFlow<ImuSuspensionJoltEvent>(extraBufferCapacity = 4)
     val joltEvents: SharedFlow<ImuSuspensionJoltEvent> = _joltEvents.asSharedFlow()
@@ -83,83 +85,66 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
     private val _liveVerticalGForce = MutableStateFlow(1.0f)
     val liveVerticalGForce: StateFlow<Float> = _liveVerticalGForce.asStateFlow()
 
+    // Live 3D Gravity Vector (gx, gy, gz) in m/s^2 for orientation-independent projection
+    private val gravityVector = FloatArray(3) { index ->
+        if (index == 2) SensorManager.GRAVITY_EARTH else 0f
+    }
+
     private var currentLat: Double = 30.6731
     private var currentLon: Double = 76.8124
     private var currentSpeedKmh: Float = 0f
-    private var lastJoltTimestampMs: Long = 0L
-    private var recentYawRateDegPerSec: Float = 0f
 
-    // Live 3D Gravity Vector for Cradle Orientation-Independent Dot Product (a . g_hat and w . g_hat)
-    private var gravX = 0f
-    private var gravY = 0f
-    private var gravZ = SensorManager.GRAVITY_EARTH
+    // Multi-sample rolling speed buffer (3 samples) to smooth 1Hz GPS noise
+    private val speedWindowMps = ArrayDeque<Pair<Long, Float>>(4)
+    private var lastGhostBrakeEmitMs: Long = 0L
+    private var lastJoltTimestampMs: Long = 0L
+    private var recentTrueYawDegPerSec: Float = 0f
+    private var swerveSpikeCount: Int = 0
+    private var swerveWindowStartMs: Long = 0L
 
     companion object {
-        const val JOLT_THRESHOLD_G = 1.80f
-        const val MIN_HIGHWAY_SPEED_KMH = 22.0f
-        const val JOLT_COOLDOWN_MS = 4500L
+        private const val JOLT_THRESHOLD_G = 1.80f
+        private const val MIN_HIGHWAY_SPEED_KMH = 22.0f
+        private const val JOLT_COOLDOWN_MS = 4500L
+        private const val GHOST_BRAKE_DECEL_MPS2 = -4.5f
+        private const val LOW_PASS_ALPHA = 0.82f
 
         /**
-         * Projects 3D linear acceleration onto the live gravity unit vector via dot product (a . g_hat)
-         * to compute true vertical road impact G-force independent of phone cradle tilt/orientation.
+         * Pure function: projects a 3D sensor vector (ax, ay, az) onto the current gravity
+         * vector (gx, gy, gz) via dot product so vertical road bumps and yaw rate are measured
+         * accurately regardless of whether the phone is flat, upright in a dash cradle, or tilted.
          */
-        fun computeOrientationIndependentVerticalG(
-            ax: Float,
-            ay: Float,
-            az: Float,
-            gx: Float = 0f,
-            gy: Float = 0f,
-            gz: Float = SensorManager.GRAVITY_EARTH
+        fun projectOntoGravityAxis(
+            vx: Float,
+            vy: Float,
+            vz: Float,
+            gx: Float,
+            gy: Float,
+            gz: Float
         ): Float {
-            val gNorm = sqrt(gx * gx + gy * gy + gz * gz)
-            if (gNorm < 0.001f) {
-                return 1.0f + (abs(az) / SensorManager.GRAVITY_EARTH)
-            }
-            val uGx = gx / gNorm
-            val uGy = gy / gNorm
-            val uGz = gz / gNorm
-            val dotProduct = ax * uGx + ay * uGy + az * uGz
-            return 1.0f + (abs(dotProduct) / SensorManager.GRAVITY_EARTH)
+            val gMag = sqrt(gx * gx + gy * gy + gz * gz)
+            if (gMag < 1e-3f) return vz
+            val unitGx = gx / gMag
+            val unitGy = gy / gMag
+            val unitGz = gz / gMag
+            return (vx * unitGx) + (vy * unitGy) + (vz * unitGz)
         }
 
         /**
-         * Projects 3D gyroscope angular velocity onto the live gravity unit vector via dot product (w . g_hat)
-         * to compute true vehicle horizontal yaw rate (deg/s) independent of phone mounting angle.
-         */
-        fun computeOrientationIndependentYawRate(
-            wx: Float,
-            wy: Float,
-            wz: Float,
-            gx: Float = 0f,
-            gy: Float = 0f,
-            gz: Float = SensorManager.GRAVITY_EARTH
-        ): Float {
-            val gNorm = sqrt(gx * gx + gy * gy + gz * gz)
-            if (gNorm < 0.001f) {
-                return Math.toDegrees(wz.toDouble()).toFloat()
-            }
-            val uGx = gx / gNorm
-            val uGy = gy / gNorm
-            val uGz = gz / gNorm
-            val dotProduct = wx * uGx + wy * uGy + wz * uGz
-            return Math.toDegrees(dotProduct.toDouble()).toFloat()
-        }
-
-        /**
-         * Computes the 4-Pillar Trust Score (0-100%) replacing static NHAI datasets.
+         * Computes the 4-Pillar Confidence Score from live persisted database counts.
          */
         fun computeFourPillarConfidence(
             confirmationsCount: Int,
             isDevOrOsmVerified: Boolean,
-            imuJoltPings: Int = 2,
-            ghostBrakingPings: Int = 1
+            imuJoltPings: Int = 1,
+            ghostBrakingPings: Int = 0
         ): FourPillarTrustBreakdown {
             val osmBase = if (isDevOrOsmVerified) 30 else 15
-            val imuScore = (imuJoltPings * 25).coerceAtMost(50)
-            val brakeScore = (ghostBrakingPings * 20).coerceAtMost(20)
-            val crowdScore = (confirmationsCount * 15).coerceAtMost(45)
+            val imuScore = (imuJoltPings.coerceAtLeast(0) * 20).coerceAtMost(45)
+            val brakeScore = (ghostBrakingPings.coerceAtLeast(0) * 15).coerceAtMost(20)
+            val crowdScore = (confirmationsCount.coerceAtLeast(0) * 15).coerceAtMost(45)
 
-            val total = (osmBase + imuScore + brakeScore + crowdScore).coerceIn(25, 99)
+            val total = (osmBase + imuScore + brakeScore + crowdScore).coerceIn(20, 99)
             return FourPillarTrustBreakdown(
                 totalConfidencePercent = total,
                 osmWeatherScore = osmBase,
@@ -172,13 +157,14 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
     }
 
     fun startPassiveMonitoring() {
-        linearAccelSensor?.let {
+        gravitySensor?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        }
+        val primaryAccel = linearAccelSensor ?: rawAccelSensor
+        primaryAccel?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
         gyroSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
-        }
-        gravitySensor?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
     }
@@ -192,48 +178,42 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
             currentLat = lat
             currentLon = lon
         }
-        currentSpeedKmh = speedKmh
 
-        val behavior = drivingBehaviorAnalyzer.evaluateKinematics(
-            currentSpeedKmh = speedKmh,
-            yawRateDegPerSec = recentYawRateDegPerSec
-        )
+        val now = System.currentTimeMillis()
+        val speedMps = speedKmh / 3.6f
 
-        when (behavior.classification) {
-            ClassifiedVehicleBehavior.GHOST_BRAKING_EVENT -> {
-                _kinematicEvents.tryEmit(
-                    KinematicAnomalyEvent(
-                        type = KinematicAnomalyType.GHOST_BRAKING_CLUSTER,
-                        decelMps2 = behavior.decelerationMps2,
-                        yawDeltaDeg = behavior.yawDeltaDegPerSec
-                    )
-                )
-            }
-            ClassifiedVehicleBehavior.ABNORMAL_SWERVING -> {
-                _kinematicEvents.tryEmit(
-                    KinematicAnomalyEvent(
-                        type = KinematicAnomalyType.ABNORMAL_SWERVING,
-                        decelMps2 = behavior.decelerationMps2,
-                        yawDeltaDeg = behavior.yawDeltaDegPerSec
-                    )
-                )
-            }
-            ClassifiedVehicleBehavior.RECKLESS_HIGH_SPEED -> {
-                _kinematicEvents.tryEmit(
-                    KinematicAnomalyEvent(
-                        type = KinematicAnomalyType.RECKLESS_HIGH_SPEED,
-                        decelMps2 = behavior.decelerationMps2,
-                        yawDeltaDeg = behavior.yawDeltaDegPerSec
-                    )
-                )
-            }
-            ClassifiedVehicleBehavior.NORMAL -> Unit
+        if (speedWindowMps.size >= 3) {
+            speedWindowMps.removeFirst()
         }
+        speedWindowMps.addLast(now to speedMps)
+
+        // Multi-sample smoothed deceleration check over >= 1.2s window to reject 1Hz GPS noise
+        if (speedWindowMps.size >= 2) {
+            val oldest = speedWindowMps.first()
+            val dtSec = (now - oldest.first) / 1000.0f
+            if (dtSec in 0.8f..4.0f) {
+                val smoothedDecelMps2 = (speedMps - oldest.second) / dtSec
+                if (smoothedDecelMps2 <= GHOST_BRAKE_DECEL_MPS2 &&
+                    currentSpeedKmh >= 42f &&
+                    (now - lastGhostBrakeEmitMs) > 8_000L
+                ) {
+                    lastGhostBrakeEmitMs = now
+                    _kinematicEvents.tryEmit(
+                        KinematicAnomalyEvent(
+                            type = KinematicAnomalyType.GHOST_BRAKING_CLUSTER,
+                            speedKmh = speedKmh,
+                            decelMps2 = smoothedDecelMps2,
+                            yawDegPerSec = recentTrueYawDegPerSec,
+                            latitude = currentLat,
+                            longitude = currentLon
+                        )
+                    )
+                }
+            }
+        }
+        currentSpeedKmh = speedKmh
     }
 
-    /**
-     * Allows indoor classroom testing of a >1.8g suspension jolt at the vehicle's current coordinate.
-     */
     fun simulateHardwareSuspensionJolt() {
         val event = ImuSuspensionJoltEvent(
             peakGForce = 2.15f,
@@ -248,52 +228,94 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent?) {
         event ?: return
+        val now = System.currentTimeMillis()
+
         when (event.sensor.type) {
             Sensor.TYPE_GRAVITY -> {
-                gravX = event.values[0]
-                gravY = event.values[1]
-                gravZ = event.values[2]
+                gravityVector[0] = event.values[0]
+                gravityVector[1] = event.values[1]
+                gravityVector[2] = event.values[2]
             }
 
             Sensor.TYPE_GYROSCOPE -> {
-                recentYawRateDegPerSec = computeOrientationIndependentYawRate(
-                    wx = event.values[0],
-                    wy = event.values[1],
-                    wz = event.values[2],
-                    gx = gravX,
-                    gy = gravY,
-                    gz = gravZ
+                // Project 3D angular velocity onto the gravity unit vector for true road-plane yaw
+                val trueYawRadPerSec = projectOntoGravityAxis(
+                    vx = event.values[0],
+                    vy = event.values[1],
+                    vz = event.values[2],
+                    gx = gravityVector[0],
+                    gy = gravityVector[1],
+                    gz = gravityVector[2]
                 )
+                recentTrueYawDegPerSec = Math.toDegrees(trueYawRadPerSec.toDouble()).toFloat()
+
+                if (abs(recentTrueYawDegPerSec) >= 28f && currentSpeedKmh >= 35f) {
+                    if (now - swerveWindowStartMs > 6000L) {
+                        swerveWindowStartMs = now
+                        swerveSpikeCount = 1
+                    } else {
+                        swerveSpikeCount++
+                        if (swerveSpikeCount >= 3) {
+                            swerveSpikeCount = 0
+                            _kinematicEvents.tryEmit(
+                                KinematicAnomalyEvent(
+                                    type = if (currentSpeedKmh >= 105f) {
+                                        KinematicAnomalyType.RECKLESS_HIGH_SPEED
+                                    } else {
+                                        KinematicAnomalyType.ABNORMAL_SWERVING
+                                    },
+                                    speedKmh = currentSpeedKmh,
+                                    decelMps2 = 0f,
+                                    yawDegPerSec = recentTrueYawDegPerSec,
+                                    latitude = currentLat,
+                                    longitude = currentLon
+                                )
+                            )
+                        }
+                    }
+                }
             }
 
             Sensor.TYPE_LINEAR_ACCELERATION, Sensor.TYPE_ACCELEROMETER -> {
-                val ax = event.values[0]
-                val ay = event.values[1]
-                val az = event.values[2]
+                val linX: Float
+                val linY: Float
+                val linZ: Float
 
-                if (event.sensor.type == Sensor.TYPE_ACCELEROMETER && gravitySensor == null) {
-                    val alpha = 0.85f
-                    gravX = alpha * gravX + (1 - alpha) * ax
-                    gravY = alpha * gravY + (1 - alpha) * ay
-                    gravZ = alpha * gravZ + (1 - alpha) * az
+                if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+                    // Isolate gravity via low-pass filter when hardware TYPE_GRAVITY is absent
+                    if (gravitySensor == null) {
+                        gravityVector[0] = LOW_PASS_ALPHA * gravityVector[0] + (1 - LOW_PASS_ALPHA) * event.values[0]
+                        gravityVector[1] = LOW_PASS_ALPHA * gravityVector[1] + (1 - LOW_PASS_ALPHA) * event.values[1]
+                        gravityVector[2] = LOW_PASS_ALPHA * gravityVector[2] + (1 - LOW_PASS_ALPHA) * event.values[2]
+                    }
+                    linX = event.values[0] - gravityVector[0]
+                    linY = event.values[1] - gravityVector[1]
+                    linZ = event.values[2] - gravityVector[2]
+                } else {
+                    linX = event.values[0]
+                    linY = event.values[1]
+                    linZ = event.values[2]
                 }
 
-                val gForce = computeOrientationIndependentVerticalG(
-                    ax = ax,
-                    ay = ay,
-                    az = az,
-                    gx = gravX,
-                    gy = gravY,
-                    gz = gravZ
+                // Project linear acceleration onto true vertical gravity axis (a . g_hat)
+                val verticalLinearAccelMps2 = abs(
+                    projectOntoGravityAxis(
+                        vx = linX,
+                        vy = linY,
+                        vz = linZ,
+                        gx = gravityVector[0],
+                        gy = gravityVector[1],
+                        gz = gravityVector[2]
+                    )
                 )
 
+                val gForce = 1.0f + (verticalLinearAccelMps2 / SensorManager.GRAVITY_EARTH)
                 _liveVerticalGForce.value = (gForce * 100f).roundToInt() / 100f
 
-                val now = System.currentTimeMillis()
                 if (gForce >= JOLT_THRESHOLD_G &&
                     currentSpeedKmh >= MIN_HIGHWAY_SPEED_KMH &&
                     (now - lastJoltTimestampMs) > JOLT_COOLDOWN_MS &&
-                    abs(recentYawRateDegPerSec) < 45f
+                    abs(recentTrueYawDegPerSec) < 45f
                 ) {
                     lastJoltTimestampMs = now
                     val inferredType = if (gForce >= 2.2f) {
@@ -318,10 +340,6 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
-    /**
-     * Queries Open-Meteo API (free, no key) to check rain/fog along the highway corridor
-     * and expand the braking radar automatically if the road is wet.
-     */
     suspend fun fetchCorridorWeatherRisk(lat: Double, lon: Double): WeatherCorridorRisk =
         withContext(Dispatchers.IO) {
             try {
