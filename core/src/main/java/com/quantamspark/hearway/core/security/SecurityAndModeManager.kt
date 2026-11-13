@@ -26,6 +26,11 @@ class SecurityAndModeManager(context: Context) {
 
     val isClassroomDemoMode: StateFlow<Boolean> = MutableStateFlow(false)
 
+    private val _v2vVisibilityEnabled = MutableStateFlow(
+        prefs.getBoolean("v2v_vehicle_visibility_enabled", true)
+    )
+    val v2vVisibilityEnabled: StateFlow<Boolean> = _v2vVisibilityEnabled.asStateFlow()
+
     val anonymousDeviceHash: String by lazy { getOrCreateDeviceVoterHash() }
 
     private fun loadSavedMode(): HearWayOperationalMode {
@@ -40,6 +45,15 @@ class SecurityAndModeManager(context: Context) {
     fun setOperationalMode(mode: HearWayOperationalMode) {
         prefs.edit().putString("operational_mode", mode.name).apply()
         _operationalMode.value = mode
+    }
+
+    /**
+     * Controls whether this vehicle broadcasts its live position to other HearWay vehicles.
+     * Note: Static road hazard markers remain permanently active and are NEVER disabled by this toggle.
+     */
+    fun setV2vVehicleVisibility(enabled: Boolean) {
+        prefs.edit().putBoolean("v2v_vehicle_visibility_enabled", enabled).apply()
+        _v2vVisibilityEnabled.value = enabled
     }
 
     private fun getOrCreateDeviceVoterHash(): String {

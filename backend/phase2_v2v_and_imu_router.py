@@ -32,6 +32,7 @@ class V2vBeaconPublishRequest(BaseModel):
     bearing_degrees: float = Field(..., ge=0.0, le=360.0)
     speed_kmh: float = Field(..., ge=0.0, le=240.0)
     behavior_type: str = Field(..., min_length=3, max_length=32)
+    is_visible: bool = Field(default=True)
 
 
 class SilentImuPingRequest(BaseModel):
@@ -71,8 +72,14 @@ def _prune_expired_v2v_beacons() -> None:
 
 @phase2_router.post("/v2v/beacon", dependencies=[Depends(verify_api_key)])
 def publish_v2v_beacon(payload: V2vBeaconPublishRequest):
-    """Authenticated endpoint: publishes a 60-second TTL V2V moving vehicle beacon."""
+    """
+    Publishes or removes a live V2V vehicle beacon based on the driver's Settings visibility toggle.
+    """
     _prune_expired_v2v_beacons()
+    if not payload.is_visible or payload.behavior_type.upper() == "HIDDEN":
+        ACTIVE_V2V_BEACONS.pop(payload.vehicle_hash, None)
+        return {"status": "visibility_off_removed", "ttl_seconds": 0}
+
     ACTIVE_V2V_BEACONS[payload.vehicle_hash] = {
         "beacon_id": f"V2V-{uuid.uuid4().hex[:8].upper()}",
         "vehicle_hash": payload.vehicle_hash,
@@ -86,6 +93,13 @@ def publish_v2v_beacon(payload: V2vBeaconPublishRequest):
     return {"status": "broadcasted", "ttl_seconds": V2V_TTL_SECONDS}
 
 
+@phase2_router.delete("/v2v/beacon/{vehicle_hash}", dependencies=[Depends(verify_api_key)])
+def delete_v2v_beacon(vehicle_hash: str):
+    """Explicitly removes a vehicle from the live mesh."""
+    ACTIVE_V2V_BEACONS.pop(vehicle_hash, None)
+    return {"status": "removed", "vehicle_hash": vehicle_hash}
+
+
 @phase2_router.get("/v2v/nearby", dependencies=[Depends(verify_api_key)])
 def get_nearby_v2v_beacons(
     lat: float,
@@ -94,7 +108,7 @@ def get_nearby_v2v_beacons(
     radius_meters: float = 500.0,
     exclude_vehicle_hash: Optional[str] = None,
 ):
-    """Authenticated endpoint: returns active V2V beacons traveling along the same vector."""
+    """Returns all visible peer vehicles within radius traveling along the same highway direction."""
     _prune_expired_v2v_beacons()
     nearby: List[dict] = []
 
@@ -116,7 +130,9 @@ def get_nearby_v2v_beacons(
 
 @phase2_router.post("/telemetry/imu-ping", dependencies=[Depends(verify_api_key)])
 def ingest_silent_imu_jolt(ping: SilentImuPingRequest):
-    """Authenticated endpoint: persists passive >1.8g IMU jolt into SQLite and updates trust."""
+    """
+    Permanent road surface hazard ingestion: ALWAYS active regardless of V2V vehicle visibility toggle.
+    """
     hazard_id = _spatial_hash(ping.latitude, ping.longitude)
     now_ms = int(time.time() * 1000)
     severity = "CRITICAL" if ping.peak_g_force >= 2.1 else "HIGH"

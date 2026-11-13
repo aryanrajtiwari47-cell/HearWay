@@ -53,6 +53,7 @@ class HearWayViewModel(
     private val announcedV2vPeerHashes = mutableSetOf<String>()
 
     init {
+        _uiState.update { it.copy(isVehicleVisibilityOn = repository.isV2vVisibilityEnabled.value) }
         zeroTouchEngine.startPassiveMonitoring()
         dmsEngine.startBackgroundMonitoring()
         observeRepositoryHazards()
@@ -746,9 +747,13 @@ class HearWayViewModel(
     }
 
     fun toggleVehicleVisibility(enabled: Boolean) {
+        repository.setV2vVisibilityEnabled(enabled)
         _uiState.update { it.copy(isVehicleVisibilityOn = enabled) }
         if (!enabled) {
             _uiState.update { it.copy(nearbyV2vVehicles = emptyList()) }
+            viewModelScope.launch {
+                repository.removeV2vBeaconFromMesh()
+            }
         }
     }
 

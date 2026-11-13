@@ -2,9 +2,11 @@ package com.quantamspark.hearway.core.network
 
 import com.google.gson.annotations.SerializedName
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.Path
 import retrofit2.http.Query
 
 data class RemoteHazardDto(
@@ -54,7 +56,8 @@ data class V2vBeaconRequestDto(
     @SerializedName("longitude") val longitude: Double,
     @SerializedName("bearing_degrees") val bearingDegrees: Double,
     @SerializedName("speed_kmh") val speedKmh: Double,
-    @SerializedName("behavior_type") val behaviorType: String
+    @SerializedName("behavior_type") val behaviorType: String,
+    @SerializedName("is_visible") val isVisible: Boolean = true
 )
 
 data class V2vBeaconDto(
@@ -106,6 +109,11 @@ interface HearWayApiService {
     @POST("api/v1/v2v/beacon")
     suspend fun publishV2vBeacon(
         @Body payload: V2vBeaconRequestDto
+    ): Map<String, Any>
+
+    @DELETE("api/v1/v2v/beacon/{vehicle_hash}")
+    suspend fun deleteV2vBeacon(
+        @Path("vehicle_hash") vehicleHash: String
     ): Map<String, Any>
 
     @GET("api/v1/v2v/nearby")

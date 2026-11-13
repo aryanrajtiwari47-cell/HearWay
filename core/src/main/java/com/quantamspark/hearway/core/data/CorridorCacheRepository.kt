@@ -15,6 +15,7 @@ import com.quantamspark.hearway.core.security.SecurityAndModeManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.withContext
 
@@ -29,6 +30,12 @@ class CorridorCacheRepository(
         "hearway_device_vote_ledger",
         Context.MODE_PRIVATE
     )
+
+    val isV2vVisibilityEnabled: StateFlow<Boolean> get() = securityManager.v2vVisibilityEnabled
+
+    fun setV2vVisibilityEnabled(enabled: Boolean) {
+        securityManager.setV2vVehicleVisibility(enabled)
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val activeModeHazards: Flow<List<HazardEntity>> =
@@ -247,9 +254,11 @@ class CorridorCacheRepository(
         longitude: Double,
         bearingDegrees: Float,
         speedKmh: Float,
-        behaviorType: String
+        behaviorType: String,
+        forceVisibleOverride: Boolean? = null
     ) = withContext(Dispatchers.IO) {
         if (!networkMonitor.isCurrentlyConnected()) return@withContext
+        val isVisible = forceVisibleOverride ?: securityManager.v2vVisibilityEnabled.value
         try {
             apiService.publishV2vBeacon(
                 V2vBeaconRequestDto(
@@ -258,9 +267,22 @@ class CorridorCacheRepository(
                     longitude = longitude,
                     bearingDegrees = bearingDegrees.toDouble(),
                     speedKmh = speedKmh.toDouble(),
-                    behaviorType = behaviorType
+                    behaviorType = behaviorType,
+                    isVisible = isVisible
                 )
             )
+        } catch (_: Exception) {
+            // Silent fallback when offline
+        }
+    }
+
+    /**
+     * Explicitly removes this vehicle from the live V2V mesh broker.
+     */
+    suspend fun removeV2vBeaconFromMesh() = withContext(Dispatchers.IO) {
+        if (!networkMonitor.isCurrentlyConnected()) return@withContext
+        try {
+            apiService.deleteV2vBeacon(securityManager.anonymousDeviceHash)
         } catch (_: Exception) {
             // Silent fallback when offline
         }
