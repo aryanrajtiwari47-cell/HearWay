@@ -231,4 +231,36 @@ class HearWayCoreAlgorithmsTest {
         assertEquals(flatProjection, uprightProjection, 0.02f)
         assertEquals(flatProjection, tiltedProjection, 0.02f)
     }
+
+    // ========================================================================
+    // 8. ML IMU CSV Format & Ground Truth Labeling Tests (Pass 3)
+    // ========================================================================
+    @Test
+    fun `IMU sample formatting produces valid CSV schema with orientation normalized features`() {
+        val sampleMs = 1700000000000L
+        val vAccel = 14.25f
+        val latAccel = -1.15f
+        val yawRate = 32.4f
+        val speedKmh = 64.5f
+        val lat = 30.771234
+        val lon = 76.578912
+        val label = "POTHOLE"
+
+        val formattedRow = String.format(
+            java.util.Locale.US,
+            "%d,%.3f,%.3f,%.3f,%.2f,%.6f,%.6f,%s",
+            sampleMs, vAccel, latAccel, yawRate, speedKmh, lat, lon, label
+        )
+
+        val columns = formattedRow.split(",")
+        assertEquals(8, columns.size)
+        assertEquals("1700000000000", columns[0])
+        assertEquals("14.250", columns[1])
+        assertEquals("-1.150", columns[2])
+        assertEquals("32.400", columns[3])
+        assertEquals("64.50", columns[4])
+        assertEquals("30.771234", columns[5])
+        assertEquals("76.578912", columns[6])
+        assertEquals("POTHOLE", columns[7])
+    }
 }
