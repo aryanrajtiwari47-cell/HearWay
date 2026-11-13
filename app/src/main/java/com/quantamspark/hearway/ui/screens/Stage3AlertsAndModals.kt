@@ -442,7 +442,7 @@ fun CleanSettingsScreen(
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Switch(
-                        checked = uiState.isVehicleVisibilityOn,
+                        checked = uiState.v2vVehicleVisibilityEnabled,
                         onCheckedChange = onToggleV2vVisibility,
                         colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF0284C7))
                     )

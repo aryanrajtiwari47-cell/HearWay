@@ -232,6 +232,7 @@ class HearWayViewModel(
         _uiState.update {
             it.copy(
                 v2vVehicleVisibilityEnabled = enabled,
+                isVehicleVisibilityOn = enabled,
                 isBroadcastingLearnerMode = if (!enabled) false else it.isBroadcastingLearnerMode
             )
         }
