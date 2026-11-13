@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
@@ -367,6 +368,7 @@ fun CleanSettingsScreen(
     uiState: HearWayUiState,
     onToggleAudio: (Boolean) -> Unit,
     onToggleOffline: (Boolean) -> Unit,
+    onToggleVehicleVisibility: (Boolean) -> Unit = {},
     onClearAllPins: () -> Unit,
     onRestoreNh5Corridor: () -> Unit,
     onBack: () -> Unit
@@ -417,6 +419,68 @@ fun CleanSettingsScreen(
                         checked = uiState.forceOfflineSqliteMode,
                         onCheckedChange = onToggleOffline,
                         colors = SwitchDefaults.colors(checkedTrackColor = HearWayPalette.BrandBlue)
+                    )
+                }
+
+                Divider(modifier = Modifier.padding(vertical = 8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("V2V Vehicle Mesh Visibility", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Broadcasts speed & position so nearby visible vehicles see you on highway radar, and alerts you when peers are within 500m.",
+                            fontSize = 12.sp,
+                            color = HearWayPalette.TextSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = uiState.isVehicleVisibilityOn,
+                        onCheckedChange = onToggleVehicleVisibility,
+                        colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF0284C7))
+                    )
+                }
+
+                Divider(modifier = Modifier.padding(vertical = 8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Highway Hazard Marking", fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFFDCFCE7)
+                            ) {
+                                Text(
+                                    text = "PERMANENT",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF15803D),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Potholes, unmarked speed breakers, and road hazards are permanently pinned and always visible on your corridor map for maximum highway safety.",
+                            fontSize = 12.sp,
+                            color = HearWayPalette.TextSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = "Permanently Active",
+                        tint = Color(0xFF16A34A),
+                        modifier = Modifier.size(24.dp)
                     )
                 }
 

@@ -46,6 +46,10 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        noCompress += listOf("tflite", "lite")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -61,6 +65,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.google.android.gms:play-services-location:21.3.0")
+
+    // LiteRT / TensorFlow Lite CPU Runtime for 1D-CNN IMU Classifier (Model 1 & Model 2)
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 
     // Room Local SQLite Corridor Cache
     val roomVersion = "2.6.1"

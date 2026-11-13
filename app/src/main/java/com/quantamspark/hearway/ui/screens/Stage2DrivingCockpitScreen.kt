@@ -325,6 +325,59 @@ fun Stage2ActiveHighwayCockpitOverlay(
                     }
                 }
             }
+
+            AnimatedVisibility(visible = uiState.isVehicleVisibilityOn && uiState.nearbyV2vVehicles.isNotEmpty()) {
+                val nearestPeer = uiState.nearbyV2vVehicles.firstOrNull()
+                nearestPeer?.let { peer ->
+                    val badgeBg = when {
+                        peer.behaviorType.contains("RECKLESS", ignoreCase = true) ||
+                            peer.behaviorType.contains("SWERVING", ignoreCase = true) -> Color(0xFFDC2626)
+                        peer.behaviorType.contains("LEARNER", ignoreCase = true) -> Color(0xFF7C3AED)
+                        else -> Color(0xFF0284C7)
+                    }
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = badgeBg),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "V2V MESH • ${peer.behaviorType} (${peer.speedKmh.roundToInt()} km/h)",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "${peer.distanceMeters.roundToInt()}m ahead on highway vector • Sharing Mesh Telemetry",
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White.copy(alpha = 0.25f)
+                            ) {
+                                Text(
+                                    text = "${uiState.nearbyV2vVehicles.size} Visible",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         AnimatedVisibility(
@@ -686,7 +739,8 @@ fun Phase4AndroidAutoSplitScreenCockpit(
                 recenterTrigger = uiState.recenterTrigger,
                 onHazardPinClicked = {},
                 onMapLongClickToFlag = { _, _ -> },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
+                nearbyV2vVehicles = uiState.nearbyV2vVehicles
             )
 
             Surface(

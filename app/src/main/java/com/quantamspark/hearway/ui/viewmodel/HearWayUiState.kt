@@ -9,6 +9,7 @@ import com.quantamspark.hearway.core.navigation.HearWayRoutingAndSearchEngine
 import com.quantamspark.hearway.core.navigation.PlaceSearchResult
 import com.quantamspark.hearway.core.navigation.RouteCongestionLevel
 import com.quantamspark.hearway.core.navigation.TrafficRouteSegment
+import com.quantamspark.hearway.core.network.V2vBeaconDto
 import com.quantamspark.hearway.core.sensors.WeatherCorridorRisk
 import com.quantamspark.hearway.ui.EvaluatedHazardUiModel
 import com.quantamspark.hearway.ui.HearWayMapLayerMode
@@ -114,9 +115,11 @@ data class HearWayUiState(
     val pendingReportLat: Double = 30.6731,
     val pendingReportLon: Double = 76.8124,
 
-    // V2V Behavioral Sentinel
+    // V2V Behavioral Sentinel & Peer Mesh
     val isBroadcastingLearnerMode: Boolean = false,
     val activeV2vAdvisory: V2vBehaviorType = V2vBehaviorType.NONE,
+    val isVehicleVisibilityOn: Boolean = true,
+    val nearbyV2vVehicles: List<V2vBeaconDto> = emptyList(),
 
     // Settings
     val audioAlertsEnabled: Boolean = true,

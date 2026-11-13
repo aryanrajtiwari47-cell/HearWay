@@ -23,6 +23,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.quantamspark.hearway.core.data.local.HazardEntity
 import com.quantamspark.hearway.core.navigation.TrafficRouteSegment
+import com.quantamspark.hearway.core.network.V2vBeaconDto
 import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
 import org.maplibre.android.MapLibre
 import org.maplibre.android.annotations.IconFactory
@@ -201,7 +202,8 @@ fun HearWayLiveMapCanvas(
     recenterTrigger: Int,
     onHazardPinClicked: (EvaluatedHazardUiModel) -> Unit,
     onMapLongClickToFlag: (Double, Double) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    nearbyV2vVehicles: List<V2vBeaconDto> = emptyList()
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -222,6 +224,7 @@ fun HearWayLiveMapCanvas(
     val trafficPolylinesList = remember { mutableListOf<Polyline>() }
     val hazardMarkersList = remember { mutableListOf<Marker>() }
     val markerToHazardMap = remember { mutableMapOf<Long, EvaluatedHazardUiModel>() }
+    val peerVehicleMarkersList = remember { mutableListOf<Marker>() }
 
     val safeLat = if (abs(carLat) < 0.001 && abs(carLon) < 0.001) 30.6731 else carLat
     val safeLon = if (abs(carLat) < 0.001 && abs(carLon) < 0.001) 76.8124 else carLon
@@ -364,6 +367,29 @@ fun HearWayLiveMapCanvas(
             )
             hazardMarkersList.add(marker)
             markerToHazardMap[marker.id] = hazard
+        }
+    }
+
+    // Update V2V Peer Vehicle Markers on Mesh
+    LaunchedEffect(mapInstance, nearbyV2vVehicles) {
+        val map = mapInstance ?: return@LaunchedEffect
+        peerVehicleMarkersList.forEach { map.removeMarker(it) }
+        peerVehicleMarkersList.clear()
+
+        val iconFactory = IconFactory.getInstance(context)
+        nearbyV2vVehicles.forEach { peer ->
+            val peerBitmap = createPeerVehicleMarkerBitmap(
+                behaviorType = peer.behaviorType,
+                speedKmh = peer.speedKmh,
+                distanceMeters = peer.distanceMeters
+            )
+            val marker = map.addMarker(
+                MarkerOptions()
+                    .position(LatLng(peer.latitude, peer.longitude))
+                    .icon(iconFactory.fromBitmap(peerBitmap))
+                    .title("V2V: ${peer.behaviorType} (${peer.speedKmh.roundToInt()} km/h)")
+            )
+            peerVehicleMarkersList.add(marker)
         }
     }
 
@@ -545,6 +571,84 @@ private fun createHazardPinBitmap(
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
     canvas.drawText("• $distanceText", 102f, 78f, distPaint)
+
+    return bitmap
+}
+
+private fun createPeerVehicleMarkerBitmap(
+    behaviorType: String,
+    speedKmh: Double,
+    distanceMeters: Double
+): Bitmap {
+    val width = 300
+    val height = 86
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+
+    val themeColor = when {
+        behaviorType.contains("RECKLESS", ignoreCase = true) ||
+            behaviorType.contains("SWERVING", ignoreCase = true) ->
+            AndroidColor.parseColor("#DC2626") // Threat Red
+        behaviorType.contains("LEARNER", ignoreCase = true) ->
+            AndroidColor.parseColor("#7C3AED") // Purple Learner
+        else ->
+            AndroidColor.parseColor("#0284C7") // Blue Connected
+    }
+
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        style = Paint.Style.FILL
+    }
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = themeColor
+        style = Paint.Style.STROKE
+        strokeWidth = 3.5f
+    }
+
+    val rect = RectF(6f, 6f, width - 6f, height - 6f)
+    canvas.drawRoundRect(rect, 40f, 40f, bgPaint)
+    canvas.drawRoundRect(rect, 40f, 40f, borderPaint)
+
+    // Left Icon Aura Circle
+    val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = themeColor
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(44f, height / 2f, 26f, circlePaint)
+
+    val iconTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        textSize = 22f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+    val iconChar = when {
+        behaviorType.contains("LEARNER", ignoreCase = true) -> "L"
+        behaviorType.contains("RECKLESS", ignoreCase = true) -> "!"
+        else -> "V"
+    }
+    canvas.drawText(iconChar, 44f, (height / 2f) + 8f, iconTextPaint)
+
+    // Text Label: "Learner (L) • 65 km/h"
+    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#0F172A")
+        textSize = 21f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    val label = when {
+        behaviorType.contains("LEARNER", ignoreCase = true) -> "Learner (L)"
+        behaviorType.contains("RECKLESS", ignoreCase = true) -> "Reckless!"
+        else -> "V2V Vehicle"
+    }
+    canvas.drawText("$label • ${speedKmh.roundToInt()} km/h", 80f, 36f, titlePaint)
+
+    // Subtitle: "240m ahead"
+    val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = themeColor
+        textSize = 19f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    canvas.drawText("${distanceMeters.roundToInt()}m ahead", 80f, 64f, subPaint)
 
     return bitmap
 }

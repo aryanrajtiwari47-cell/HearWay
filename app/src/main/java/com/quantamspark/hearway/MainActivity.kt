@@ -157,7 +157,8 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
                 onMapLongClickToFlag = { lat, lon ->
                     viewModel.openReportSheetAt(lat, lon)
                 },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
+                nearbyV2vVehicles = uiState.nearbyV2vVehicles
             )
         }
 
@@ -225,6 +226,7 @@ fun HearWayGoogleMapsRoot(viewModel: HearWayViewModel) {
                     uiState = uiState,
                     onToggleAudio = { viewModel.toggleAudioAlerts(it) },
                     onToggleOffline = { viewModel.toggleOfflineMode(it) },
+                    onToggleVehicleVisibility = { viewModel.toggleVehicleVisibility(it) },
                     onClearAllPins = {
                         viewModel.clearAllHazardsFromDatabase()
                         Toast.makeText(context, "All anomaly tags wiped!", Toast.LENGTH_SHORT).show()

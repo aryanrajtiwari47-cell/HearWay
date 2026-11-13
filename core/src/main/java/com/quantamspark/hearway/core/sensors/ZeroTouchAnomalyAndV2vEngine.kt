@@ -5,6 +5,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import com.quantamspark.hearway.core.ml.ImuDatasetCsvLogger
+import com.quantamspark.hearway.core.ml.ImuRoadEventClass
+import com.quantamspark.hearway.core.ml.ImuRoadEventClassifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,8 +68,9 @@ data class KinematicAnomalyEvent(
 
 class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
 
+    private val appContext = context.applicationContext
     private val sensorManager =
-        context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        appContext.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val gravitySensor: Sensor? =
         sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
     private val linearAccelSensor: Sensor? =
@@ -75,6 +79,9 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
         sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val gyroSensor: Sensor? =
         sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+
+    val mlRoadClassifier = ImuRoadEventClassifier(appContext)
+    val csvDataLogger = ImuDatasetCsvLogger(appContext)
 
     private val _joltEvents = MutableSharedFlow<ImuSuspensionJoltEvent>(extraBufferCapacity = 4)
     val joltEvents: SharedFlow<ImuSuspensionJoltEvent> = _joltEvents.asSharedFlow()
@@ -85,35 +92,21 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
     private val _liveVerticalGForce = MutableStateFlow(1.0f)
     val liveVerticalGForce: StateFlow<Float> = _liveVerticalGForce.asStateFlow()
 
-    // Live 3D Gravity Vector (gx, gy, gz) in m/s^2 for orientation-independent projection
-    private val gravityVector = FloatArray(3) { index ->
-        if (index == 2) SensorManager.GRAVITY_EARTH else 0f
+    private val gravityVector = FloatArray(3) { idx ->
+        if (idx == 2) SensorManager.GRAVITY_EARTH else 0f
     }
 
     private var currentLat: Double = 30.6731
     private var currentLon: Double = 76.8124
     private var currentSpeedKmh: Float = 0f
-
-    // Multi-sample rolling speed buffer (3 samples) to smooth 1Hz GPS noise
-    private val speedWindowMps = ArrayDeque<Pair<Long, Float>>(4)
-    private var lastGhostBrakeEmitMs: Long = 0L
     private var lastJoltTimestampMs: Long = 0L
+    private var lastKinematicEmitMs: Long = 0L
     private var recentTrueYawDegPerSec: Float = 0f
-    private var swerveSpikeCount: Int = 0
-    private var swerveWindowStartMs: Long = 0L
 
     companion object {
-        private const val JOLT_THRESHOLD_G = 1.80f
-        private const val MIN_HIGHWAY_SPEED_KMH = 22.0f
         private const val JOLT_COOLDOWN_MS = 4500L
-        private const val GHOST_BRAKE_DECEL_MPS2 = -4.5f
         private const val LOW_PASS_ALPHA = 0.82f
 
-        /**
-         * Pure function: projects a 3D sensor vector (ax, ay, az) onto the current gravity
-         * vector (gx, gy, gz) via dot product so vertical road bumps and yaw rate are measured
-         * accurately regardless of whether the phone is flat, upright in a dash cradle, or tilted.
-         */
         fun projectOntoGravityAxis(
             vx: Float,
             vy: Float,
@@ -124,15 +117,9 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
         ): Float {
             val gMag = sqrt(gx * gx + gy * gy + gz * gz)
             if (gMag < 1e-3f) return vz
-            val unitGx = gx / gMag
-            val unitGy = gy / gMag
-            val unitGz = gz / gMag
-            return (vx * unitGx) + (vy * unitGy) + (vz * unitGz)
+            return (vx * (gx / gMag)) + (vy * (gy / gMag)) + (vz * (gz / gMag))
         }
 
-        /**
-         * Computes the 4-Pillar Confidence Score from live persisted database counts.
-         */
         fun computeFourPillarConfidence(
             confirmationsCount: Int,
             isDevOrOsmVerified: Boolean,
@@ -160,8 +147,7 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
         gravitySensor?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
-        val primaryAccel = linearAccelSensor ?: rawAccelSensor
-        primaryAccel?.let {
+        (linearAccelSensor ?: rawAccelSensor)?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
         gyroSensor?.let {
@@ -171,6 +157,7 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
 
     fun stopPassiveMonitoring() {
         sensorManager.unregisterListener(this)
+        csvDataLogger.stopLoggingSession()
     }
 
     fun updateVehicleContext(lat: Double, lon: Double, speedKmh: Float) {
@@ -178,43 +165,11 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
             currentLat = lat
             currentLon = lon
         }
-
-        val now = System.currentTimeMillis()
-        val speedMps = speedKmh / 3.6f
-
-        if (speedWindowMps.size >= 3) {
-            speedWindowMps.removeFirst()
-        }
-        speedWindowMps.addLast(now to speedMps)
-
-        // Multi-sample smoothed deceleration check over >= 1.2s window to reject 1Hz GPS noise
-        if (speedWindowMps.size >= 2) {
-            val oldest = speedWindowMps.first()
-            val dtSec = (now - oldest.first) / 1000.0f
-            if (dtSec in 0.8f..4.0f) {
-                val smoothedDecelMps2 = (speedMps - oldest.second) / dtSec
-                if (smoothedDecelMps2 <= GHOST_BRAKE_DECEL_MPS2 &&
-                    currentSpeedKmh >= 42f &&
-                    (now - lastGhostBrakeEmitMs) > 8_000L
-                ) {
-                    lastGhostBrakeEmitMs = now
-                    _kinematicEvents.tryEmit(
-                        KinematicAnomalyEvent(
-                            type = KinematicAnomalyType.GHOST_BRAKING_CLUSTER,
-                            speedKmh = speedKmh,
-                            decelMps2 = smoothedDecelMps2,
-                            yawDegPerSec = recentTrueYawDegPerSec,
-                            latitude = currentLat,
-                            longitude = currentLon
-                        )
-                    )
-                }
-            }
-        }
         currentSpeedKmh = speedKmh
     }
 
     fun simulateHardwareSuspensionJolt() {
+        csvDataLogger.tagImmediateRoadEvent("POTHOLE")
         val event = ImuSuspensionJoltEvent(
             peakGForce = 2.15f,
             speedKmhAtImpact = currentSpeedKmh.coerceAtLeast(58f),
@@ -238,7 +193,6 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
             }
 
             Sensor.TYPE_GYROSCOPE -> {
-                // Project 3D angular velocity onto the gravity unit vector for true road-plane yaw
                 val trueYawRadPerSec = projectOntoGravityAxis(
                     vx = event.values[0],
                     vy = event.values[1],
@@ -248,32 +202,6 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
                     gz = gravityVector[2]
                 )
                 recentTrueYawDegPerSec = Math.toDegrees(trueYawRadPerSec.toDouble()).toFloat()
-
-                if (abs(recentTrueYawDegPerSec) >= 28f && currentSpeedKmh >= 35f) {
-                    if (now - swerveWindowStartMs > 6000L) {
-                        swerveWindowStartMs = now
-                        swerveSpikeCount = 1
-                    } else {
-                        swerveSpikeCount++
-                        if (swerveSpikeCount >= 3) {
-                            swerveSpikeCount = 0
-                            _kinematicEvents.tryEmit(
-                                KinematicAnomalyEvent(
-                                    type = if (currentSpeedKmh >= 105f) {
-                                        KinematicAnomalyType.RECKLESS_HIGH_SPEED
-                                    } else {
-                                        KinematicAnomalyType.ABNORMAL_SWERVING
-                                    },
-                                    speedKmh = currentSpeedKmh,
-                                    decelMps2 = 0f,
-                                    yawDegPerSec = recentTrueYawDegPerSec,
-                                    latitude = currentLat,
-                                    longitude = currentLon
-                                )
-                            )
-                        }
-                    }
-                }
             }
 
             Sensor.TYPE_LINEAR_ACCELERATION, Sensor.TYPE_ACCELEROMETER -> {
@@ -282,7 +210,6 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
                 val linZ: Float
 
                 if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
-                    // Isolate gravity via low-pass filter when hardware TYPE_GRAVITY is absent
                     if (gravitySensor == null) {
                         gravityVector[0] = LOW_PASS_ALPHA * gravityVector[0] + (1 - LOW_PASS_ALPHA) * event.values[0]
                         gravityVector[1] = LOW_PASS_ALPHA * gravityVector[1] + (1 - LOW_PASS_ALPHA) * event.values[1]
@@ -297,42 +224,79 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
                     linZ = event.values[2]
                 }
 
-                // Project linear acceleration onto true vertical gravity axis (a . g_hat)
-                val verticalLinearAccelMps2 = abs(
-                    projectOntoGravityAxis(
-                        vx = linX,
-                        vy = linY,
-                        vz = linZ,
-                        gx = gravityVector[0],
-                        gy = gravityVector[1],
-                        gz = gravityVector[2]
-                    )
+                // 1. Project onto gravity axis for orientation-independent vertical acceleration
+                val verticalAccelMps2 = projectOntoGravityAxis(
+                    vx = linX,
+                    vy = linY,
+                    vz = linZ,
+                    gx = gravityVector[0],
+                    gy = gravityVector[1],
+                    gz = gravityVector[2]
                 )
 
-                val gForce = 1.0f + (verticalLinearAccelMps2 / SensorManager.GRAVITY_EARTH)
+                // 2. Compute horizontal plane magnitude (for braking / lateral force)
+                val totalLinSq = linX * linX + linY * linY + linZ * linZ
+                val horizMag = sqrt((totalLinSq - verticalAccelMps2 * verticalAccelMps2).coerceAtLeast(0f))
+                val signedHorizMps2 = if (linY < 0f) -horizMag else horizMag
+
+                val gForce = 1.0f + (abs(verticalAccelMps2) / SensorManager.GRAVITY_EARTH)
                 _liveVerticalGForce.value = (gForce * 100f).roundToInt() / 100f
 
-                if (gForce >= JOLT_THRESHOLD_G &&
-                    currentSpeedKmh >= MIN_HIGHWAY_SPEED_KMH &&
-                    (now - lastJoltTimestampMs) > JOLT_COOLDOWN_MS &&
-                    abs(recentTrueYawDegPerSec) < 45f
+                // 3. Log to 50Hz CSV if drive recording is active
+                csvDataLogger.appendSample(
+                    timestampMs = now,
+                    verticalAccelMps2 = verticalAccelMps2,
+                    lateralAccelMps2 = signedHorizMps2,
+                    yawRateDegPerSec = recentTrueYawDegPerSec,
+                    speedKmh = currentSpeedKmh,
+                    latitude = currentLat,
+                    longitude = currentLon
+                )
+
+                // 4. Run Model 1 & Model 2 (1D-CNN TFLite with Physics Window Fallback) every 0.5s
+                val prediction = mlRoadClassifier.appendSampleAndClassifyIfReady(
+                    verticalAccelMps2 = verticalAccelMps2,
+                    lateralAccelMps2 = signedHorizMps2,
+                    yawRateDegPerSec = recentTrueYawDegPerSec,
+                    speedKmh = currentSpeedKmh
+                ) ?: return
+
+                if (prediction.predictedClass.isSurfaceAnomaly &&
+                    (now - lastJoltTimestampMs) > JOLT_COOLDOWN_MS
                 ) {
                     lastJoltTimestampMs = now
-                    val inferredType = if (gForce >= 2.2f) {
-                        "UNMARKED_SPEED_BREAKER"
-                    } else {
-                        "SEVERE_POTHOLE"
-                    }
                     _joltEvents.tryEmit(
                         ImuSuspensionJoltEvent(
-                            peakGForce = gForce,
+                            peakGForce = prediction.peakVerticalGForce,
                             speedKmhAtImpact = currentSpeedKmh,
                             latitude = currentLat,
                             longitude = currentLon,
-                            inferredHazardType = inferredType,
+                            inferredHazardType = prediction.predictedClass.hazardTypeCode,
                             timestampMillis = now
                         )
                     )
+                } else if (prediction.predictedClass.isV2vKinematicEvent &&
+                    (now - lastKinematicEmitMs) > 6_000L
+                ) {
+                    lastKinematicEmitMs = now
+                    val kType = when (prediction.predictedClass) {
+                        ImuRoadEventClass.HARD_BRAKE -> KinematicAnomalyType.GHOST_BRAKING_CLUSTER
+                        ImuRoadEventClass.ABNORMAL_SWERVING -> KinematicAnomalyType.ABNORMAL_SWERVING
+                        ImuRoadEventClass.RECKLESS -> KinematicAnomalyType.RECKLESS_HIGH_SPEED
+                        else -> KinematicAnomalyType.NONE
+                    }
+                    if (kType != KinematicAnomalyType.NONE) {
+                        _kinematicEvents.tryEmit(
+                            KinematicAnomalyEvent(
+                                type = kType,
+                                speedKmh = currentSpeedKmh,
+                                decelMps2 = signedHorizMps2,
+                                yawDegPerSec = recentTrueYawDegPerSec,
+                                latitude = currentLat,
+                                longitude = currentLon
+                            )
+                        )
+                    }
                 }
             }
         }

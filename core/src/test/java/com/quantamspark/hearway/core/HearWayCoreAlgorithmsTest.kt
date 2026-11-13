@@ -5,6 +5,8 @@ import com.quantamspark.hearway.core.audio.VoiceCommandActionType
 import com.quantamspark.hearway.core.dms.DriverFatigueAndThermalEngine
 import com.quantamspark.hearway.core.location.HaversineEngine
 import com.quantamspark.hearway.core.location.SpeedGeofenceEngine
+import com.quantamspark.hearway.core.ml.ImuRoadEventClass
+import com.quantamspark.hearway.core.ml.ImuRoadEventClassifier
 import com.quantamspark.hearway.core.sensors.ClassifiedVehicleBehavior
 import com.quantamspark.hearway.core.sensors.DrivingBehaviorAnalyzer
 import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
@@ -262,5 +264,54 @@ class HearWayCoreAlgorithmsTest {
         assertEquals("30.771234", columns[5])
         assertEquals("76.578912", columns[6])
         assertEquals("POTHOLE", columns[7])
+    }
+
+    // ========================================================================
+    // 9. Unified 7-Class 1D-CNN IMU Classifier Fallback Tests (Model 1 & 2)
+    // ========================================================================
+    @Test
+    fun `IMU classifier physics fallback distinguishes sharp pothole from wide speed breaker`() {
+        // Window 1: Sharp pothole (5 samples high vertical spike, peakG ~2.07g, speed 60 kmh)
+        val potholeWindow = Array(100) { i ->
+            val vAcc = if (i in 45..49) 10.5f else 0.4f
+            floatArrayOf(vAcc, 0.0f, 0.0f, 60.0f)
+        }
+        val potholePred = ImuRoadEventClassifier.classifyWindowWithPhysicsFallback(potholeWindow)
+        assertEquals(ImuRoadEventClass.POTHOLE, potholePred.predictedClass)
+        assertTrue("Pothole must be classified as surface anomaly", potholePred.predictedClass.isSurfaceAnomaly)
+
+        // Window 2: Wide speed breaker (18 samples double-crest oscillation, speed 40 kmh)
+        val breakerWindow = Array(100) { i ->
+            val vAcc = if (i in 35..53) 12.0f else 0.3f
+            floatArrayOf(vAcc, 0.0f, 0.0f, 40.0f)
+        }
+        val breakerPred = ImuRoadEventClassifier.classifyWindowWithPhysicsFallback(breakerWindow)
+        assertEquals(ImuRoadEventClass.SPEED_BREAKER, breakerPred.predictedClass)
+        assertTrue("Speed breaker must be classified as surface anomaly", breakerPred.predictedClass.isSurfaceAnomaly)
+    }
+
+    @Test
+    fun `IMU classifier physics fallback detects hard brake and abnormal swerving`() {
+        // Window 1: Hard braking (-6.2 m/s2 longitudinal deceleration, speed 55 kmh)
+        val brakeWindow = Array(100) {
+            floatArrayOf(0.2f, -6.2f, 0.0f, 55.0f)
+        }
+        val brakePred = ImuRoadEventClassifier.classifyWindowWithPhysicsFallback(brakeWindow)
+        assertEquals(ImuRoadEventClass.HARD_BRAKE, brakePred.predictedClass)
+        assertTrue("Hard brake must be classified as V2V kinematic event", brakePred.predictedClass.isV2vKinematicEvent)
+
+        // Window 2: Abnormal swerving (multiple yaw sign flips >= 25 deg/s: left -> right -> left, speed 50 kmh)
+        val swerveWindow = Array(100) { i ->
+            val yaw = when (i) {
+                in 20..30 -> 30.0f
+                in 35..45 -> -30.0f
+                in 50..60 -> 30.0f
+                else -> 0.0f
+            }
+            floatArrayOf(0.3f, 0.0f, yaw, 50.0f)
+        }
+        val swervePred = ImuRoadEventClassifier.classifyWindowWithPhysicsFallback(swerveWindow)
+        assertEquals(ImuRoadEventClass.ABNORMAL_SWERVING, swervePred.predictedClass)
+        assertTrue("Abnormal swerving must be classified as V2V kinematic event", swervePred.predictedClass.isV2vKinematicEvent)
     }
 }
