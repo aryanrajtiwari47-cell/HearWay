@@ -1,387 +1,263 @@
 import hashlib
+import math
 import os
 import sqlite3
 import time
-from typing import List, Optional
-
+from typing import Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from phase2_v2v_and_imu_router import phase2_router
+from phase2_v2v_and_imu_router import phase2_router, verify_api_key
 
-API_KEY_EXPECTED = os.getenv("HEARWAY_API_KEY", "hw_dev_unauthenticated_key")
-DB_FILE_PATH = os.path.join(os.path.dirname(__file__), "hearway_server.db")
+DB_PATH = os.environ.get("HEARWAY_DB_PATH", "hearway_server.db")
+ALLOWED_ORIGINS = os.environ.get("HEARWAY_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:8000").split(",")
+STALE_HAZARD_TTL_MS = 7 * 24 * 60 * 60 * 1000  # 7 days
 
 app = FastAPI(
-    title="HearWay Sentinel Production API",
-    description="Real-time highway anomaly & 3-driver crowd-consensus backend for HearWay Android & Android Auto",
-    version="2.0.0"
+    title="HearWay Highway Safety & V2V Telemetry Backend",
+    version="2.1.0",
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "X-HearWay-Key"],
 )
 
 app.include_router(phase2_router)
 
 
-# =====================================================================
-# SQLITE PERSISTENCE LAYER
-# =====================================================================
-def get_db_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_FILE_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-
-def init_production_db() -> None:
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute(
-        """
-        CREATE TABLE IF NOT EXISTS highway_hazards (
-            hazard_id TEXT PRIMARY KEY,
-            highway_code TEXT NOT NULL,
-            latitude REAL NOT NULL,
-            longitude REAL NOT NULL,
-            hazard_type TEXT NOT NULL,
-            severity TEXT NOT NULL,
-            description TEXT NOT NULL,
-            is_verified INTEGER NOT NULL DEFAULT 0,
-            verified_by TEXT NOT NULL DEFAULT 'PENDING_CONSENSUS',
-            confirmations_count INTEGER NOT NULL DEFAULT 1,
-            last_updated_epoch INTEGER NOT NULL
-        )
-        """
-    )
-
-    # Seed verified NH-5 baseline highway hazards if table is empty on first production boot
-    cursor.execute("SELECT COUNT(*) as cnt FROM highway_hazards")
-    row_count = cursor.fetchone()["cnt"]
-    if row_count == 0:
-        now_ms = int(time.time() * 1000)
-        initial_baseline = [
-            (
-                "HW-NH5-GHARUAN-01",
-                "NH-5",
-                30.6738,
-                76.8122,
-                "UNMARKED_SPEED_BREAKER",
-                "CRITICAL",
-                "Unmarked high-crest speed breaker near Gharuan bus stand on NH-5",
-                1,
-                "COMMUNITY_CONSENSUS",
-                4,
-                now_ms,
-            ),
-            (
-                "HW-NH5-GHARUAN-02",
-                "NH-5",
-                30.6752,
-                76.8118,
-                "LANE_DIVERSION",
-                "HIGH",
-                "Flyover pillar construction & sudden right-lane narrowing",
-                1,
-                "COMMUNITY_CONSENSUS",
-                3,
-                now_ms,
-            ),
-            (
-                "HW-NH5-KHARAR-03",
-                "NH-5",
-                30.6768,
-                76.8112,
-                "ROAD_DEBRIS",
-                "MODERATE",
-                "Post-monsoon surface pothole cluster in left cruising lane",
-                0,
-                "PENDING_CONSENSUS",
-                2,
-                now_ms,
-            ),
-        ]
-        cursor.executemany(
+def init_db() -> None:
+    with sqlite3.connect(DB_PATH, timeout=10.0) as conn:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute(
             """
-            INSERT INTO highway_hazards (
-                hazard_id, highway_code, latitude, longitude,
-                hazard_type, severity, description,
-                is_verified, verified_by, confirmations_count, last_updated_epoch
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            initial_baseline,
+            CREATE TABLE IF NOT EXISTS hazards (
+                hazard_id TEXT PRIMARY KEY,
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                highway_code TEXT NOT NULL,
+                hazard_type TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                description TEXT NOT NULL,
+                confirmations_count INTEGER NOT NULL DEFAULT 1,
+                imu_jolt_count INTEGER NOT NULL DEFAULT 1,
+                is_verified INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            )
+            """
+        )
+        # Ensure imu_jolt_count column exists on older DB files
+        try:
+            conn.execute("ALTER TABLE hazards ADD COLUMN imu_jolt_count INTEGER NOT NULL DEFAULT 1")
+        except sqlite3.OperationalError:
+            pass
+
+        # Per-device uniqueness table so one user cannot confirm a hazard 3 times
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS hazard_confirmations (
+                hazard_id TEXT NOT NULL,
+                voter_hash TEXT NOT NULL,
+                confirmed_at INTEGER NOT NULL,
+                PRIMARY KEY (hazard_id, voter_hash)
+            )
+            """
         )
         conn.commit()
-    conn.close()
 
 
-init_production_db()
+@app.on_event("startup")
+def on_startup() -> None:
+    init_db()
 
 
-def compute_spatial_hazard_id(lat: float, lon: float, hazard_type: str) -> str:
-    lat_grid = f"{lat:.4f}"
-    lon_grid = f"{lon:.4f}"
-    raw_key = f"{lat_grid}:{lon_grid}:{hazard_type.strip().upper()}"
-    digest = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:10].upper()
+class ReportHazardPayload(BaseModel):
+    latitude: float = Field(..., ge=-90.0, le=90.0)
+    longitude: float = Field(..., ge=-180.0, le=180.0)
+    highway_code: str = Field(default="NH-5", max_length=24)
+    hazard_type: str = Field(..., max_length=48)
+    severity: str = Field(default="HIGH", max_length=24)
+    description: str = Field(default="Driver Reported Anomaly", max_length=160)
+    voter_hash: str = Field(default="anon_reporter", min_length=4, max_length=64)
+
+
+class ConfirmHazardPayload(BaseModel):
+    hazard_id: str = Field(..., min_length=4, max_length=48)
+    voter_hash: str = Field(default="anon_driver", min_length=4, max_length=64)
+
+
+def compute_spatial_hash(lat: float, lon: float) -> str:
+    grid_lat = round(lat, 4)
+    grid_lon = round(lon, 4)
+    digest = hashlib.sha256(f"{grid_lat:.4f}:{grid_lon:.4f}".encode()).hexdigest()[:10].upper()
     return f"HW-{digest}"
 
 
-# =====================================================================
-# SECURITY DEPENDENCY
-# =====================================================================
-def verify_hearway_api_key(
-    x_hearway_api_key: Optional[str] = Header(default=None, alias="X-HearWay-Api-Key")
-) -> str:
-    if not x_hearway_api_key or x_hearway_api_key != API_KEY_EXPECTED:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or missing X-HearWay-Api-Key header",
-        )
-    return x_hearway_api_key
+def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-# =====================================================================
-# PYDANTIC SCHEMAS
-# =====================================================================
-class HazardResponseDto(BaseModel):
-    hazard_id: str
-    highway_code: str
-    latitude: float
-    longitude: float
-    hazard_type: str
-    severity: str
-    description: str
-    is_verified: bool
-    verified_by: str
-    confirmations_count: int
-    last_updated_epoch: int
+@app.get("/api/v1/corridor/sync", dependencies=[Depends(verify_api_key)])
+def sync_route_corridor(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+    radius_meters: float = Query(default=15000.0, ge=100.0, le=50000.0),
+):
+    now_ms = int(time.time() * 1000)
+    cutoff_ms = now_ms - STALE_HAZARD_TTL_MS
+
+    with sqlite3.connect(DB_PATH, timeout=10.0) as conn:
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        # Automatically expire unverified hazards older than 7 days
+        cur.execute("DELETE FROM hazards WHERE is_verified = 0 AND updated_at < ?", (cutoff_ms,))
+        conn.commit()
+
+        cur.execute("SELECT * FROM hazards")
+        rows = cur.fetchall()
+
+    results = []
+    for r in rows:
+        dist = haversine_meters(lat, lon, r["latitude"], r["longitude"])
+        if dist <= radius_meters:
+            results.append(
+                {
+                    "hazardId": r["hazard_id"],
+                    "latitude": r["latitude"],
+                    "longitude": r["longitude"],
+                    "highwayCode": r["highway_code"],
+                    "hazardType": r["hazard_type"],
+                    "severity": r["severity"],
+                    "description": r["description"],
+                    "confirmationsCount": r["confirmations_count"],
+                    "imuJoltCount": r["imu_jolt_count"],
+                    "isVerified": bool(r["is_verified"]),
+                    "updatedAt": r["updated_at"],
+                }
+            )
+    return {"count": len(results), "hazards": results}
 
 
-class AnomalyReportRequestDto(BaseModel):
-    hazard_id: Optional[str] = None
-    highway_code: str = Field(default="NH-5")
-    latitude: float = Field(..., ge=-90.0, le=90.0)
-    longitude: float = Field(..., ge=-180.0, le=180.0)
-    hazard_type: str
-    severity: str
-    description: str = Field(default="Driver reported road anomaly")
-    is_developer_flag: bool = Field(default=False)
+@app.post("/api/v1/report-hazard", dependencies=[Depends(verify_api_key)])
+def report_hazard(payload: ReportHazardPayload):
+    """Creates or merges a hazard report without allowing client-side developer verification bypass."""
+    hazard_id = compute_spatial_hash(payload.latitude, payload.longitude)
+    now_ms = int(time.time() * 1000)
 
+    with sqlite3.connect(DB_PATH, timeout=10.0) as conn:
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute("SELECT confirmations_count FROM hazards WHERE hazard_id = ?", (hazard_id,))
+        existing = cur.fetchone()
 
-class ConfirmHazardResponseDto(BaseModel):
-    status: str
-    hazard_id: str
-    confirmations_count: int
-    is_verified: bool
-    verified_by: str
+        if existing is None:
+            cur.execute(
+                """
+                INSERT INTO hazards (
+                    hazard_id, latitude, longitude, highway_code, hazard_type,
+                    severity, description, confirmations_count, imu_jolt_count,
+                    is_verified, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 0, ?)
+                """,
+                (
+                    hazard_id,
+                    payload.latitude,
+                    payload.longitude,
+                    payload.highway_code,
+                    payload.hazard_type,
+                    payload.severity,
+                    payload.description,
+                    now_ms,
+                ),
+            )
+            cur.execute(
+                "INSERT OR IGNORE INTO hazard_confirmations VALUES (?, ?, ?)",
+                (hazard_id, payload.voter_hash, now_ms),
+            )
+            new_count = 1
+            is_verified = False
+        else:
+            cur.execute(
+                "INSERT OR IGNORE INTO hazard_confirmations VALUES (?, ?, ?)",
+                (hazard_id, payload.voter_hash, now_ms),
+            )
+            cur.execute(
+                "SELECT COUNT(*) AS cnt FROM hazard_confirmations WHERE hazard_id = ?",
+                (hazard_id,),
+            )
+            new_count = max(int(existing["confirmations_count"]), int(cur.fetchone()["cnt"]))
+            is_verified = new_count >= 3
+            cur.execute(
+                """
+                UPDATE hazards
+                SET confirmations_count = ?, is_verified = ?, updated_at = ?
+                WHERE hazard_id = ?
+                """,
+                (new_count, 1 if is_verified else 0, now_ms, hazard_id),
+            )
+        conn.commit()
 
-
-# =====================================================================
-# API ENDPOINTS
-# =====================================================================
-@app.get("/health")
-def health_check():
     return {
-        "status": "ONLINE",
-        "service": "HearWay Production Backend",
-        "timestamp_ms": int(time.time() * 1000),
+        "status": "recorded",
+        "hazardId": hazard_id,
+        "confirmationsCount": new_count,
+        "isVerified": is_verified,
     }
 
 
-@app.get(
-    "/api/v1/corridor-hazards",
-    response_model=List[HazardResponseDto],
-    dependencies=[Depends(verify_hearway_api_key)],
-)
-def get_corridor_hazards(
-    min_lat: Optional[float] = Query(default=None),
-    max_lat: Optional[float] = Query(default=None),
-    min_lon: Optional[float] = Query(default=None),
-    max_lon: Optional[float] = Query(default=None),
+@app.post("/api/v1/confirm-hazard", dependencies=[Depends(verify_api_key)])
+def confirm_hazard(
+    payload: ConfirmHazardPayload,
+    x_device_hash: Optional[str] = Header(default=None),
 ):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    if None not in (min_lat, max_lat, min_lon, max_lon):
-        cursor.execute(
-            """
-            SELECT * FROM highway_hazards
-            WHERE latitude BETWEEN ? AND ?
-              AND longitude BETWEEN ? AND ?
-            ORDER BY confirmations_count DESC, last_updated_epoch DESC
-            """,
-            (min_lat, max_lat, min_lon, max_lon),
-        )
-    else:
-        cursor.execute(
-            """
-            SELECT * FROM highway_hazards
-            ORDER BY confirmations_count DESC, last_updated_epoch DESC
-            """
-        )
-
-    rows = cursor.fetchall()
-    conn.close()
-
-    return [
-        HazardResponseDto(
-            hazard_id=row["hazard_id"],
-            highway_code=row["highway_code"],
-            latitude=row["latitude"],
-            longitude=row["longitude"],
-            hazard_type=row["hazard_type"],
-            severity=row["severity"],
-            description=row["description"],
-            is_verified=bool(row["is_verified"]),
-            verified_by=row["verified_by"],
-            confirmations_count=row["confirmations_count"],
-            last_updated_epoch=row["last_updated_epoch"],
-        )
-        for row in rows
-    ]
-
-
-@app.post(
-    "/api/v1/report-anomaly",
-    response_model=HazardResponseDto,
-    dependencies=[Depends(verify_hearway_api_key)],
-)
-def report_road_anomaly(payload: AnomalyReportRequestDto):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
+    """Enforces 1 vote per unique voter_hash so a single user cannot spam 3 confirmations."""
+    voter = (x_device_hash or payload.voter_hash).strip()
     now_ms = int(time.time() * 1000)
-    spatial_id = payload.hazard_id or compute_spatial_hazard_id(
-        payload.latitude, payload.longitude, payload.hazard_type
-    )
 
-    # Check if an anomaly already exists within this ~11m spatial hash cell
-    cursor.execute(
-        "SELECT * FROM highway_hazards WHERE hazard_id = ?",
-        (spatial_id,),
-    )
-    existing = cursor.fetchone()
+    with sqlite3.connect(DB_PATH, timeout=10.0) as conn:
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute("SELECT confirmations_count, is_verified FROM hazards WHERE hazard_id = ?", (payload.hazard_id,))
+        row = cur.fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Hazard ID not found")
 
-    if existing:
-        new_count = existing["confirmations_count"] + 1
-        verified = 1 if (new_count >= 3 or payload.is_developer_flag) else existing["is_verified"]
-        verified_by = (
-            "DEV_FLAG"
-            if payload.is_developer_flag
-            else ("COMMUNITY_CONSENSUS" if verified else "PENDING_CONSENSUS")
+        cur.execute(
+            "INSERT OR IGNORE INTO hazard_confirmations (hazard_id, voter_hash, confirmed_at) VALUES (?, ?, ?)",
+            (payload.hazard_id, voter, now_ms),
         )
-        cursor.execute(
+        was_new_vote = cur.rowcount > 0
+
+        cur.execute(
+            "SELECT COUNT(*) AS unique_voters FROM hazard_confirmations WHERE hazard_id = ?",
+            (payload.hazard_id,),
+        )
+        unique_voters = int(cur.fetchone()["unique_voters"])
+        updated_count = max(int(row["confirmations_count"]) + (1 if was_new_vote else 0), unique_voters)
+        is_verified = updated_count >= 3 or bool(row["is_verified"])
+
+        cur.execute(
             """
-            UPDATE highway_hazards
-            SET confirmations_count = ?,
-                is_verified = ?,
-                verified_by = ?,
-                last_updated_epoch = ?
+            UPDATE hazards
+            SET confirmations_count = ?, is_verified = ?, updated_at = ?
             WHERE hazard_id = ?
             """,
-            (new_count, verified, verified_by, now_ms, spatial_id),
-        )
-        conn.commit()
-    else:
-        init_count = 4 if payload.is_developer_flag else 1
-        verified = 1 if payload.is_developer_flag else 0
-        verified_by = "DEV_FLAG" if payload.is_developer_flag else "PENDING_CONSENSUS"
-        cursor.execute(
-            """
-            INSERT INTO highway_hazards (
-                hazard_id, highway_code, latitude, longitude,
-                hazard_type, severity, description,
-                is_verified, verified_by, confirmations_count, last_updated_epoch
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                spatial_id,
-                payload.highway_code,
-                payload.latitude,
-                payload.longitude,
-                payload.hazard_type.upper(),
-                payload.severity.upper(),
-                payload.description,
-                verified,
-                verified_by,
-                init_count,
-                now_ms,
-            ),
+            (updated_count, 1 if is_verified else 0, now_ms, payload.hazard_id),
         )
         conn.commit()
 
-    cursor.execute("SELECT * FROM highway_hazards WHERE hazard_id = ?", (spatial_id,))
-    saved = cursor.fetchone()
-    conn.close()
-
-    return HazardResponseDto(
-        hazard_id=saved["hazard_id"],
-        highway_code=saved["highway_code"],
-        latitude=saved["latitude"],
-        longitude=saved["longitude"],
-        hazard_type=saved["hazard_type"],
-        severity=saved["severity"],
-        description=saved["description"],
-        is_verified=bool(saved["is_verified"]),
-        verified_by=saved["verified_by"],
-        confirmations_count=saved["confirmations_count"],
-        last_updated_epoch=saved["last_updated_epoch"],
-    )
-
-
-@app.post(
-    "/api/v1/confirm-hazard/{hazard_id}",
-    response_model=ConfirmHazardResponseDto,
-    dependencies=[Depends(verify_hearway_api_key)],
-)
-def confirm_existing_hazard(hazard_id: str):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    cursor.execute(
-        "SELECT * FROM highway_hazards WHERE hazard_id = ?",
-        (hazard_id,),
-    )
-    row = cursor.fetchone()
-    if not row:
-        conn.close()
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Hazard {hazard_id} not found",
-        )
-
-    new_count = row["confirmations_count"] + 1
-    is_verified = 1 if new_count >= 3 else row["is_verified"]
-    verified_by = (
-        row["verified_by"]
-        if row["verified_by"] == "DEV_FLAG"
-        else ("COMMUNITY_CONSENSUS" if is_verified else "PENDING_CONSENSUS")
-    )
-    now_ms = int(time.time() * 1000)
-
-    cursor.execute(
-        """
-        UPDATE highway_hazards
-        SET confirmations_count = ?,
-            is_verified = ?,
-            verified_by = ?,
-            last_updated_epoch = ?
-        WHERE hazard_id = ?
-        """,
-        (new_count, is_verified, verified_by, now_ms, hazard_id),
-    )
-    conn.commit()
-    conn.close()
-
-    return ConfirmHazardResponseDto(
-        status="CONFIRMED",
-        hazard_id=hazard_id,
-        confirmations_count=new_count,
-        is_verified=bool(is_verified),
-        verified_by=verified_by,
-    )
+    return {
+        "status": "confirmed" if was_new_vote else "already_confirmed_by_device",
+        "hazardId": payload.hazard_id,
+        "confirmationsCount": updated_count,
+        "isVerified": is_verified,
+    }

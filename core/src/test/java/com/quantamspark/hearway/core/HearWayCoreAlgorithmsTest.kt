@@ -1,0 +1,205 @@
+package com.quantamspark.hearway.core
+
+import com.quantamspark.hearway.core.audio.HandsFreeVoiceTagEngine
+import com.quantamspark.hearway.core.audio.VoiceCommandActionType
+import com.quantamspark.hearway.core.dms.DriverFatigueAndThermalEngine
+import com.quantamspark.hearway.core.location.HaversineEngine
+import com.quantamspark.hearway.core.location.SpeedGeofenceEngine
+import com.quantamspark.hearway.core.sensors.ClassifiedVehicleBehavior
+import com.quantamspark.hearway.core.sensors.DrivingBehaviorAnalyzer
+import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HearWayCoreAlgorithmsTest {
+
+    // ========================================================================
+    // 1. SpeedGeofenceEngine Tests
+    // ========================================================================
+    @Test
+    fun `speed geofence returns 150m minimum radius for urban slow traffic`() {
+        val radiusStationary = SpeedGeofenceEngine.calculateDynamicRadiusMeters(0f)
+        val radiusCity = SpeedGeofenceEngine.calculateDynamicRadiusMeters(30f)
+        assertEquals(150.0, radiusStationary, 0.1)
+        assertTrue("City radius should stay near baseline (>=150m)", radiusCity >= 150.0)
+    }
+
+    @Test
+    fun `speed geofence expands to 300m+ for highway cruising above 60 kmh`() {
+        val radiusHighway = SpeedGeofenceEngine.calculateDynamicRadiusMeters(85f)
+        assertTrue("Highway speed (85 km/h) must expand radar to >= 300m", radiusHighway >= 300.0)
+    }
+
+    // ========================================================================
+    // 2. HaversineEngine Geodesic Distance Tests
+    // ========================================================================
+    @Test
+    fun `haversine distance returns zero for identical coordinates`() {
+        val dist = HaversineEngine.calculateDistanceMeters(30.6731, 76.8124, 30.6731, 76.8124)
+        assertEquals(0.0, dist, 0.01)
+    }
+
+    @Test
+    fun `haversine accurately measures Chandigarh to Gharuan NH5 corridor distance`() {
+        val distMeters = HaversineEngine.calculateDistanceMeters(
+            30.6731, 76.8124, // Chandigarh Airport Junction
+            30.7712, 76.5783  // Chandigarh University Gharuan
+        )
+        // Expected straight-line geodesic distance is ~24.9 km
+        assertTrue("Distance should be between 23km and 27km", distMeters in 23_000.0..27_000.0)
+    }
+
+    // ========================================================================
+    // 3. 4-Pillar Trust Score Tests
+    // ========================================================================
+    @Test
+    fun `four pillar confidence marks hazard verified when score reaches 70 percent`() {
+        val verifiedBreakdown = ZeroTouchAnomalyAndV2vEngine.computeFourPillarConfidence(
+            confirmationsCount = 3,
+            isDevOrOsmVerified = true,
+            imuJoltPings = 2,
+            ghostBrakingPings = 1
+        )
+        assertTrue(verifiedBreakdown.isVerified)
+        assertTrue(verifiedBreakdown.totalConfidencePercent >= 70)
+    }
+
+    @Test
+    fun `four pillar confidence remains unverified for single unconfirmed ping`() {
+        val lowBreakdown = ZeroTouchAnomalyAndV2vEngine.computeFourPillarConfidence(
+            confirmationsCount = 0,
+            isDevOrOsmVerified = false,
+            imuJoltPings = 1,
+            ghostBrakingPings = 0
+        )
+        assertFalse(lowBreakdown.isVerified)
+        assertTrue(lowBreakdown.totalConfidencePercent < 70)
+    }
+
+    // ========================================================================
+    // 4. DrivingBehaviorAnalyzer (Ghost-Braking, Swerving, Reckless V2V) Tests
+    // ========================================================================
+    @Test
+    fun `driving behavior analyzer detects collective ghost braking on sudden highway slowdown`() {
+        val analyzer = DrivingBehaviorAnalyzer()
+        analyzer.evaluateKinematics(currentSpeedKmh = 80f, yawRateDegPerSec = 1.0f, nowMillis = 1000L)
+
+        // Drop from 80 km/h (22.2 m/s) to 50 km/h (13.8 m/s) in 1.0 second -> -8.3 m/s^2
+        val result = analyzer.evaluateKinematics(
+            currentSpeedKmh = 50f,
+            yawRateDegPerSec = 2.0f,
+            nowMillis = 2000L
+        )
+        assertEquals(ClassifiedVehicleBehavior.GHOST_BRAKING_EVENT, result.classification)
+    }
+
+    @Test
+    fun `driving behavior analyzer flags reckless high speed lane cutting above 110 kmh`() {
+        val analyzer = DrivingBehaviorAnalyzer()
+        analyzer.evaluateKinematics(currentSpeedKmh = 115f, yawRateDegPerSec = 0f, nowMillis = 1000L)
+
+        val result = analyzer.evaluateKinematics(
+            currentSpeedKmh = 118f,
+            yawRateDegPerSec = 26.0f,
+            nowMillis = 1500L
+        )
+        assertEquals(ClassifiedVehicleBehavior.RECKLESS_HIGH_SPEED, result.classification)
+        assertTrue(result.shouldBroadcastV2vBeacon)
+    }
+
+    @Test
+    fun `driving behavior analyzer detects abnormal lane oscillation after 3 yaw spikes`() {
+        val analyzer = DrivingBehaviorAnalyzer()
+        analyzer.evaluateKinematics(currentSpeedKmh = 65f, yawRateDegPerSec = 0f, nowMillis = 1000L)
+        analyzer.evaluateKinematics(currentSpeedKmh = 65f, yawRateDegPerSec = 32f, nowMillis = 2000L)
+        analyzer.evaluateKinematics(currentSpeedKmh = 65f, yawRateDegPerSec = -31f, nowMillis = 3000L)
+
+        val thirdSpike = analyzer.evaluateKinematics(
+            currentSpeedKmh = 65f,
+            yawRateDegPerSec = 34f,
+            nowMillis = 4000L
+        )
+        assertEquals(ClassifiedVehicleBehavior.ABNORMAL_SWERVING, thirdSpike.classification)
+        assertTrue(thirdSpike.shouldBroadcastV2vBeacon)
+    }
+
+    // ========================================================================
+    // 5. Bilingual Voice-to-Tag NLU Parser Tests (English + Hindi/Hinglish)
+    // ========================================================================
+    @Test
+    fun `voice parser maps Hindi khadda in baaye lane to critical pothole`() {
+        val parsed = HandsFreeVoiceTagEngine.parseSpokenTranscript("Bada khadda baaye lane mein")
+        assertEquals(VoiceCommandActionType.PIN_NEW_SURFACE_HAZARD, parsed.actionType)
+        assertEquals("SEVERE_POTHOLE", parsed.hazardType)
+        assertEquals("CRITICAL", parsed.severity)
+        assertEquals("Left Lane", parsed.lanePosition)
+    }
+
+    @Test
+    fun `voice parser maps unmarked speed breaker in right lane accurately`() {
+        val parsed = HandsFreeVoiceTagEngine.parseSpokenTranscript("Unmarked speed breaker in right lane")
+        assertEquals(VoiceCommandActionType.PIN_NEW_SURFACE_HAZARD, parsed.actionType)
+        assertEquals("UNMARKED_SPEED_BREAKER", parsed.hazardType)
+        assertEquals("Right Lane", parsed.lanePosition)
+    }
+
+    @Test
+    fun `voice parser recognizes Hindi haan and English confirm for crowd verification`() {
+        val hindiConfirm = HandsFreeVoiceTagEngine.parseSpokenTranscript("Haan sahi hai")
+        val englishConfirm = HandsFreeVoiceTagEngine.parseSpokenTranscript("Confirm hazard still there")
+        assertEquals(VoiceCommandActionType.CONFIRM_EXISTING_HAZARD, hindiConfirm.actionType)
+        assertEquals(VoiceCommandActionType.CONFIRM_EXISTING_HAZARD, englishConfirm.actionType)
+    }
+
+    @Test
+    fun `voice parser detects reckless driver V2V broadcast command`() {
+        val parsed = HandsFreeVoiceTagEngine.parseSpokenTranscript("Reckless overspeed car cutting lanes")
+        assertEquals(VoiceCommandActionType.BROADCAST_V2V_BEACON, parsed.actionType)
+        assertEquals("RECKLESS", parsed.v2vCategory)
+    }
+
+    // ========================================================================
+    // 6. DMS Eye Aspect Ratio (EAR) & Mouth Aspect Ratio (MAR) Math Tests
+    // ========================================================================
+    @Test
+    fun `EAR calculation returns open eye ratio above 0_25 and closed eye below 0_20`() {
+        val openEar = DriverFatigueAndThermalEngine.calculateEyeAspectRatio(
+            p1x = 0f, p1y = 0f,
+            p2x = 3f, p2y = 2f,
+            p3x = 7f, p3y = 2f,
+            p4x = 10f, p4y = 0f,
+            p5x = 7f, p5y = -2f,
+            p6x = 3f, p6y = -2f
+        )
+        val closedEar = DriverFatigueAndThermalEngine.calculateEyeAspectRatio(
+            p1x = 0f, p1y = 0f,
+            p2x = 3f, p2y = 0.4f,
+            p3x = 7f, p3y = 0.4f,
+            p4x = 10f, p4y = 0f,
+            p5x = 7f, p5y = -0.4f,
+            p6x = 3f, p6y = -0.4f
+        )
+        assertTrue("Open eye EAR ($openEar) must be > 0.25", openEar > 0.25f)
+        assertTrue("Closed eye EAR ($closedEar) must be < 0.20", closedEar < 0.20f)
+    }
+
+    @Test
+    fun `MAR calculation distinguishes normal closed mouth from fatigue yawn`() {
+        val normalMar = DriverFatigueAndThermalEngine.calculateMouthAspectRatio(
+            leftCornerX = 0f, leftCornerY = 0f,
+            rightCornerX = 10f, rightCornerY = 0f,
+            upperLipX = 5f, upperLipY = 0.6f,
+            lowerLipX = 5f, lowerLipY = -0.6f
+        )
+        val yawningMar = DriverFatigueAndThermalEngine.calculateMouthAspectRatio(
+            leftCornerX = 0f, leftCornerY = 0f,
+            rightCornerX = 10f, rightCornerY = 0f,
+            upperLipX = 5f, upperLipY = 3.8f,
+            lowerLipX = 5f, lowerLipY = -3.8f
+        )
+        assertTrue("Normal mouth MAR ($normalMar) must be < 0.25", normalMar < 0.25f)
+        assertTrue("Yawn MAR ($yawningMar) must exceed 0.60 threshold", yawningMar > 0.60f)
+    }
+}

@@ -13,15 +13,19 @@ val localProps = Properties().apply {
     }
 }
 
-val hearwayApiKey: String = localProps.getProperty("HEARWAY_API_KEY")
+val resolvedApiKey: String = (localProps.getProperty("HEARWAY_API_KEY")
     ?: System.getenv("HEARWAY_API_KEY")
-    ?: "hw_dev_unauthenticated_key"
-val hearwayBackendUrl: String = localProps.getProperty("HEARWAY_BACKEND_URL")
+    ?: "DEV_LOCAL_ONLY_KEY_DO_NOT_USE_IN_PROD").replace("\"", "").trim()
+
+val resolvedBaseUrl: String = (localProps.getProperty("HEARWAY_BASE_URL")
+    ?: localProps.getProperty("HEARWAY_BACKEND_URL")
+    ?: System.getenv("HEARWAY_BASE_URL")
     ?: System.getenv("HEARWAY_BACKEND_URL")
-    ?: "http://10.0.2.2:8000/"
-val osmUserAgent: String = localProps.getProperty("OSM_USER_AGENT")
+    ?: "http://10.0.2.2:8000/").replace("\"", "").trim()
+
+val resolvedOsmUserAgent: String = (localProps.getProperty("OSM_USER_AGENT")
     ?: System.getenv("OSM_USER_AGENT")
-    ?: "HearWay-Sentinel-Android/1.0 (CU-DTI-Project)"
+    ?: "HearWay-Sentinel-Android/1.0 (CU-DTI-Project)").replace("\"", "").trim()
 
 android {
     namespace = "com.quantamspark.hearway.core"
@@ -29,10 +33,13 @@ android {
 
     defaultConfig {
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        consumerProguardFiles("consumer-rules.pro")
 
-        buildConfigField("String", "HEARWAY_API_KEY", "\"${hearwayApiKey.replace("\"", "")}\"")
-        buildConfigField("String", "HEARWAY_BACKEND_URL", "\"${hearwayBackendUrl.replace("\"", "")}\"")
-        buildConfigField("String", "OSM_USER_AGENT", "\"${osmUserAgent.replace("\"", "")}\"")
+        buildConfigField("String", "HEARWAY_API_KEY", "\"$resolvedApiKey\"")
+        buildConfigField("String", "HEARWAY_BASE_URL", "\"$resolvedBaseUrl\"")
+        buildConfigField("String", "HEARWAY_BACKEND_URL", "\"$resolvedBaseUrl\"")
+        buildConfigField("String", "OSM_USER_AGENT", "\"$resolvedOsmUserAgent\"")
     }
 
     buildFeatures {
@@ -49,29 +56,23 @@ android {
     }
 }
 
-kotlin {
-    jvmToolchain(17)
-}
-
 dependencies {
-    api("androidx.core:core-ktx:1.13.1")
-    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
-    api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("com.google.android.gms:play-services-location:21.3.0")
 
-    // Room SQLite Database (v2)
+    // Room Local SQLite Corridor Cache
     val roomVersion = "2.6.1"
     api("androidx.room:room-runtime:$roomVersion")
     api("androidx.room:room-ktx:$roomVersion")
     ksp("androidx.room:room-compiler:$roomVersion")
 
-    // Retrofit2 + OkHttp3 + Gson
-    api("com.squareup.retrofit2:retrofit:2.11.0")
-    api("com.squareup.retrofit2:converter-gson:2.11.0")
-    api("com.squareup.okhttp3:okhttp:4.12.0")
-    api("com.squareup.okhttp3:logging-interceptor:4.12.0")
-
-    // Google Play Services FusedLocationProviderClient for Phase 5 Live GPS
-    api("com.google.android.gms:play-services-location:21.3.0")
+    // Retrofit & OkHttp
+    implementation("com.squareup.retrofit2:retrofit:2.11.0")
+    implementation("com.squareup.retrofit2:converter-gson:2.11.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
 
     // Unit Testing
     testImplementation("junit:junit:4.13.2")
