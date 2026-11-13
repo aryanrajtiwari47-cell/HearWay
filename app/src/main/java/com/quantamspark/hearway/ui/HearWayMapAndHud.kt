@@ -39,6 +39,7 @@ import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -64,11 +65,19 @@ enum class HearWayMapLayerMode(
         styleJsonOrUrl = """
             {
               "version": 8,
+              "name": "Satellite Hybrid",
               "sources": {
                 "esri-world-imagery": {
                   "type": "raster",
                   "tiles": [
                     "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+                  ],
+                  "tileSize": 256
+                },
+                "esri-boundaries-labels": {
+                  "type": "raster",
+                  "tiles": [
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"
                   ],
                   "tileSize": 256
                 }
@@ -79,7 +88,14 @@ enum class HearWayMapLayerMode(
                   "type": "raster",
                   "source": "esri-world-imagery",
                   "minzoom": 0,
-                  "maxzoom": 19
+                  "maxzoom": 20
+                },
+                {
+                  "id": "esri-labels-layer",
+                  "type": "raster",
+                  "source": "esri-boundaries-labels",
+                  "minzoom": 0,
+                  "maxzoom": 20
                 }
               ]
             }
@@ -101,6 +117,31 @@ enum class HearWayMapLayerMode(
         defaultPitch = 48.0,
         defaultZoom = 15.2
     )
+}
+
+/**
+ * Safely applies MapLibre map styles supporting both remote HTTP/HTTPS URLs (OpenFreeMap vector tiles)
+ * and raw JSON style definitions (such as Esri satellite hybrid raster tiles) via [Style.Builder].
+ */
+fun applyMapStyle(
+    map: MapLibreMap,
+    mode: HearWayMapLayerMode,
+    onLoaded: ((Style) -> Unit)? = null
+) {
+    val styleStr = mode.styleJsonOrUrl.trim()
+    val builder = Style.Builder()
+    if (styleStr.startsWith("{")) {
+        builder.fromJson(styleStr)
+    } else {
+        builder.fromUri(styleStr)
+    }
+    if (onLoaded != null) {
+        map.setStyle(builder) { style ->
+            onLoaded(style)
+        }
+    } else {
+        map.setStyle(builder)
+    }
 }
 
 enum class AnomalyThreatTier(
@@ -218,6 +259,7 @@ fun HearWayLiveMapCanvas(
     val mapView = remember { MapView(context) }
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
     var appliedLayerMode by remember { mutableStateOf<HearWayMapLayerMode?>(null) }
+    var styleLoadedEpoch by remember { mutableStateOf(0) }
 
     // Persistent references so we don't call map.clear() on every GPS frame (zero flicker!)
     var carMarkerRef by remember { mutableStateOf<Marker?>(null) }
@@ -252,7 +294,26 @@ fun HearWayLiveMapCanvas(
         val map = mapInstance ?: return@LaunchedEffect
         if (appliedLayerMode != mapLayerMode) {
             appliedLayerMode = mapLayerMode
-            map.setStyle(mapLayerMode.styleJsonOrUrl)
+
+            // Invalidate overlay references so they are rebuilt cleanly on the new style
+            routePolylineRef?.let { try { map.removePolyline(it) } catch (e: Exception) {} }
+            routePolylineRef = null
+            trafficPolylinesList.forEach { try { map.removePolyline(it) } catch (e: Exception) {} }
+            trafficPolylinesList.clear()
+            carMarkerRef?.let { try { map.removeMarker(it) } catch (e: Exception) {} }
+            carMarkerRef = null
+            radarPolygonRef?.let { try { map.removePolygon(it) } catch (e: Exception) {} }
+            radarPolygonRef = null
+            hazardMarkersList.forEach { try { map.removeMarker(it) } catch (e: Exception) {} }
+            hazardMarkersList.clear()
+            markerToHazardMap.clear()
+            peerVehicleMarkersList.forEach { try { map.removeMarker(it) } catch (e: Exception) {} }
+            peerVehicleMarkersList.clear()
+
+            applyMapStyle(map, mapLayerMode) {
+                styleLoadedEpoch++
+            }
+
             val camPos = CameraPosition.Builder()
                 .target(LatLng(safeLat, safeLon))
                 .zoom(mapLayerMode.defaultZoom)
@@ -264,10 +325,12 @@ fun HearWayLiveMapCanvas(
     }
 
     // Smoothly update Route Polyline / Multi-color Traffic Segments
-    LaunchedEffect(mapInstance, routeWaypoints, trafficSegments) {
+    LaunchedEffect(mapInstance, routeWaypoints, trafficSegments, styleLoadedEpoch) {
         val map = mapInstance ?: return@LaunchedEffect
-        routePolylineRef?.let { map.removePolyline(it) }
-        trafficPolylinesList.forEach { map.removePolyline(it) }
+        if (styleLoadedEpoch == 0) return@LaunchedEffect
+
+        routePolylineRef?.let { try { map.removePolyline(it) } catch (e: Exception) {} }
+        trafficPolylinesList.forEach { try { map.removePolyline(it) } catch (e: Exception) {} }
         trafficPolylinesList.clear()
 
         if (trafficSegments.isNotEmpty()) {
@@ -302,8 +365,10 @@ fun HearWayLiveMapCanvas(
     }
 
     // Smoothly update Car Marker & Radar Ring in-place (60 FPS no-flicker movement)
-    LaunchedEffect(mapInstance, safeLat, safeLon, activeGeofenceMeters) {
+    LaunchedEffect(mapInstance, safeLat, safeLon, activeGeofenceMeters, styleLoadedEpoch) {
         val map = mapInstance ?: return@LaunchedEffect
+        if (styleLoadedEpoch == 0) return@LaunchedEffect
+
         val iconFactory = IconFactory.getInstance(context)
         val currentPos = LatLng(safeLat, safeLon)
 
@@ -319,7 +384,7 @@ fun HearWayLiveMapCanvas(
             carMarkerRef?.position = currentPos
         }
 
-        radarPolygonRef?.let { map.removePolygon(it) }
+        radarPolygonRef?.let { try { map.removePolygon(it) } catch (e: Exception) {} }
         val radarPts = buildGeofenceCircleLatLngs(safeLat, safeLon, activeGeofenceMeters)
         radarPolygonRef = map.addPolygon(
             PolygonOptions()
@@ -345,9 +410,11 @@ fun HearWayLiveMapCanvas(
 
     // Update Hazard Pins only when hazard list or nearest pin distance changes
     val nearestDistRounded = evaluatedHazards.firstOrNull()?.distanceMeters?.roundToInt() ?: -1
-    LaunchedEffect(mapInstance, evaluatedHazards.size, nearestDistRounded) {
+    LaunchedEffect(mapInstance, evaluatedHazards.size, nearestDistRounded, styleLoadedEpoch) {
         val map = mapInstance ?: return@LaunchedEffect
-        hazardMarkersList.forEach { map.removeMarker(it) }
+        if (styleLoadedEpoch == 0) return@LaunchedEffect
+
+        hazardMarkersList.forEach { try { map.removeMarker(it) } catch (e: Exception) {} }
         hazardMarkersList.clear()
         markerToHazardMap.clear()
 
@@ -373,9 +440,11 @@ fun HearWayLiveMapCanvas(
     }
 
     // Update V2V Peer Vehicle Markers on Mesh
-    LaunchedEffect(mapInstance, nearbyPeerVehicles, nearbyV2vVehicles) {
+    LaunchedEffect(mapInstance, nearbyPeerVehicles, nearbyV2vVehicles, styleLoadedEpoch) {
         val map = mapInstance ?: return@LaunchedEffect
-        peerVehicleMarkersList.forEach { map.removeMarker(it) }
+        if (styleLoadedEpoch == 0) return@LaunchedEffect
+
+        peerVehicleMarkersList.forEach { try { map.removeMarker(it) } catch (e: Exception) {} }
         peerVehicleMarkersList.clear()
 
         val iconFactory = IconFactory.getInstance(context)
@@ -422,7 +491,10 @@ fun HearWayLiveMapCanvas(
                     map.uiSettings.isLogoEnabled = false
                     map.uiSettings.isAttributionEnabled = false
 
-                    map.setStyle(mapLayerMode.styleJsonOrUrl)
+                    appliedLayerMode = mapLayerMode
+                    applyMapStyle(map, mapLayerMode) {
+                        styleLoadedEpoch++
+                    }
 
                     val initialCam = CameraPosition.Builder()
                         .target(LatLng(safeLat, safeLon))
