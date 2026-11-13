@@ -13,9 +13,15 @@ val localProps = Properties().apply {
     }
 }
 
-val hearwayApiKey: String = localProps.getProperty("HEARWAY_API_KEY") ?: "hw_live_cu_dti_2026_secret_key_99x"
-val hearwayBackendUrl: String = localProps.getProperty("HEARWAY_BACKEND_URL") ?: "http://10.0.2.2:8000/"
-val osmUserAgent: String = localProps.getProperty("OSM_USER_AGENT") ?: "HearWay-Sentinel-Android/1.0 (CU-DTI-Project)"
+val hearwayApiKey: String = localProps.getProperty("HEARWAY_API_KEY")
+    ?: System.getenv("HEARWAY_API_KEY")
+    ?: "hw_dev_unauthenticated_key"
+val hearwayBackendUrl: String = localProps.getProperty("HEARWAY_BACKEND_URL")
+    ?: System.getenv("HEARWAY_BACKEND_URL")
+    ?: "http://10.0.2.2:8000/"
+val osmUserAgent: String = localProps.getProperty("OSM_USER_AGENT")
+    ?: System.getenv("OSM_USER_AGENT")
+    ?: "HearWay-Sentinel-Android/1.0 (CU-DTI-Project)"
 
 android {
     namespace = "com.quantamspark.hearway.core"
@@ -66,4 +72,8 @@ dependencies {
 
     // Google Play Services FusedLocationProviderClient for Phase 5 Live GPS
     api("com.google.android.gms:play-services-location:21.3.0")
+
+    // Unit Testing
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
 }

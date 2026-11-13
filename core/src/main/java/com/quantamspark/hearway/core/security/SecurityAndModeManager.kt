@@ -66,4 +66,15 @@ class SecurityAndModeManager(context: Context) {
     fun isGpsLocationTrusted(accuracyMeters: Float): Boolean {
         return accuracyMeters in 0.1f..MAX_TRUSTED_GPS_ACCURACY_METERS
     }
+
+    /**
+     * Provides a persistent anonymous device token hashed for anti-spoofing consensus.
+     */
+    fun getAnonymousDeviceHash(): String {
+        val existing = prefs.getString("anon_device_hash", null)
+        if (existing != null) return existing
+        val newHash = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        prefs.edit().putString("anon_device_hash", newHash).apply()
+        return newHash
+    }
 }

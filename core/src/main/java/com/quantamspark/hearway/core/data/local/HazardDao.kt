@@ -4,6 +4,8 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
+import com.quantamspark.hearway.core.model.HazardConfirmationEntity
 import com.quantamspark.hearway.core.model.HazardEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -80,6 +82,36 @@ interface HazardDao {
 
     @Query("SELECT COUNT(*) FROM corridor_hazards WHERE isDemoData = :isDemoMode")
     suspend fun countHazardsForMode(isDemoMode: Boolean): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertConfirmation(confirmation: HazardConfirmationEntity): Long
+
+    @Query("SELECT COUNT(*) FROM hazard_confirmations WHERE hazardId = :hazardId AND deviceHash = :deviceHash")
+    suspend fun hasDeviceConfirmed(hazardId: String, deviceHash: String): Int
+
+    @Query("SELECT COUNT(*) FROM hazard_confirmations WHERE hazardId = :hazardId")
+    suspend fun getConfirmationCount(hazardId: String): Int
+
+    @Transaction
+    suspend fun confirmHazardAntiSpoof(
+        hazardId: String,
+        deviceHash: String,
+        updatedAt: Long = System.currentTimeMillis()
+    ): Boolean {
+        val inserted = insertConfirmation(
+            HazardConfirmationEntity(
+                hazardId = hazardId,
+                deviceHash = deviceHash,
+                confirmedAtEpoch = updatedAt
+            )
+        )
+        return if (inserted > 0) {
+            incrementConfirmationCount(hazardId, updatedAt)
+            true
+        } else {
+            false
+        }
+    }
 
     @Query("DELETE FROM corridor_hazards")
     suspend fun clearAllHazards()

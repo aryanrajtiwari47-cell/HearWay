@@ -29,4 +29,29 @@ object SpeedGeofenceEngine {
     fun isCritical(distanceMeters: Double): Boolean = distanceMeters <= CRITICAL_DISTANCE_METERS
 
     fun isCriticalBrakingDistance(distanceMeters: Double): Boolean = isCritical(distanceMeters)
+
+    data class BoundingBox(
+        val minLat: Double,
+        val maxLat: Double,
+        val minLon: Double,
+        val maxLon: Double
+    ) {
+        fun contains(lat: Double, lon: Double): Boolean {
+            return lat in minLat..maxLat && lon in minLon..maxLon
+        }
+    }
+
+    /**
+     * Computes a latitude/longitude spatial bounding box around a GPS fix for cache queries.
+     */
+    fun computeBoundingBox(lat: Double, lon: Double, radiusMeters: Double): BoundingBox {
+        val latDelta = radiusMeters / 111320.0
+        val lonDelta = radiusMeters / (111320.0 * kotlin.math.cos(Math.toRadians(lat)))
+        return BoundingBox(
+            minLat = lat - latDelta,
+            maxLat = lat + latDelta,
+            minLon = lon - lonDelta,
+            maxLon = lon + lonDelta
+        )
+    }
 }

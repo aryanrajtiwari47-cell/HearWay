@@ -69,6 +69,8 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
             ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val gyroSensor: Sensor? =
         sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    private val gravitySensor: Sensor? =
+        sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
 
     private val drivingBehaviorAnalyzer = DrivingBehaviorAnalyzer()
 
@@ -87,10 +89,61 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
     private var lastJoltTimestampMs: Long = 0L
     private var recentYawRateDegPerSec: Float = 0f
 
+    // Live 3D Gravity Vector for Cradle Orientation-Independent Dot Product (a . g_hat and w . g_hat)
+    private var gravX = 0f
+    private var gravY = 0f
+    private var gravZ = SensorManager.GRAVITY_EARTH
+
     companion object {
-        private const val JOLT_THRESHOLD_G = 1.80f
-        private const val MIN_HIGHWAY_SPEED_KMH = 22.0f
-        private const val JOLT_COOLDOWN_MS = 4500L
+        const val JOLT_THRESHOLD_G = 1.80f
+        const val MIN_HIGHWAY_SPEED_KMH = 22.0f
+        const val JOLT_COOLDOWN_MS = 4500L
+
+        /**
+         * Projects 3D linear acceleration onto the live gravity unit vector via dot product (a . g_hat)
+         * to compute true vertical road impact G-force independent of phone cradle tilt/orientation.
+         */
+        fun computeOrientationIndependentVerticalG(
+            ax: Float,
+            ay: Float,
+            az: Float,
+            gx: Float = 0f,
+            gy: Float = 0f,
+            gz: Float = SensorManager.GRAVITY_EARTH
+        ): Float {
+            val gNorm = sqrt(gx * gx + gy * gy + gz * gz)
+            if (gNorm < 0.001f) {
+                return 1.0f + (abs(az) / SensorManager.GRAVITY_EARTH)
+            }
+            val uGx = gx / gNorm
+            val uGy = gy / gNorm
+            val uGz = gz / gNorm
+            val dotProduct = ax * uGx + ay * uGy + az * uGz
+            return 1.0f + (abs(dotProduct) / SensorManager.GRAVITY_EARTH)
+        }
+
+        /**
+         * Projects 3D gyroscope angular velocity onto the live gravity unit vector via dot product (w . g_hat)
+         * to compute true vehicle horizontal yaw rate (deg/s) independent of phone mounting angle.
+         */
+        fun computeOrientationIndependentYawRate(
+            wx: Float,
+            wy: Float,
+            wz: Float,
+            gx: Float = 0f,
+            gy: Float = 0f,
+            gz: Float = SensorManager.GRAVITY_EARTH
+        ): Float {
+            val gNorm = sqrt(gx * gx + gy * gy + gz * gz)
+            if (gNorm < 0.001f) {
+                return Math.toDegrees(wz.toDouble()).toFloat()
+            }
+            val uGx = gx / gNorm
+            val uGy = gy / gNorm
+            val uGz = gz / gNorm
+            val dotProduct = wx * uGx + wy * uGy + wz * uGz
+            return Math.toDegrees(dotProduct.toDouble()).toFloat()
+        }
 
         /**
          * Computes the 4-Pillar Trust Score (0-100%) replacing static NHAI datasets.
@@ -123,6 +176,9 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
         gyroSensor?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        }
+        gravitySensor?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
     }
@@ -193,9 +249,21 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
     override fun onSensorChanged(event: SensorEvent?) {
         event ?: return
         when (event.sensor.type) {
+            Sensor.TYPE_GRAVITY -> {
+                gravX = event.values[0]
+                gravY = event.values[1]
+                gravZ = event.values[2]
+            }
+
             Sensor.TYPE_GYROSCOPE -> {
-                val zRadPerSec = event.values[2]
-                recentYawRateDegPerSec = Math.toDegrees(zRadPerSec.toDouble()).toFloat()
+                recentYawRateDegPerSec = computeOrientationIndependentYawRate(
+                    wx = event.values[0],
+                    wy = event.values[1],
+                    wz = event.values[2],
+                    gx = gravX,
+                    gy = gravY,
+                    gz = gravZ
+                )
             }
 
             Sensor.TYPE_LINEAR_ACCELERATION, Sensor.TYPE_ACCELEROMETER -> {
@@ -203,12 +271,21 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
                 val ay = event.values[1]
                 val az = event.values[2]
 
-                val netMagnitude = sqrt(ax * ax + ay * ay + az * az)
-                val gForce = if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
-                    (netMagnitude / SensorManager.GRAVITY_EARTH).coerceAtLeast(1.0f)
-                } else {
-                    1.0f + (abs(az) / SensorManager.GRAVITY_EARTH)
+                if (event.sensor.type == Sensor.TYPE_ACCELEROMETER && gravitySensor == null) {
+                    val alpha = 0.85f
+                    gravX = alpha * gravX + (1 - alpha) * ax
+                    gravY = alpha * gravY + (1 - alpha) * ay
+                    gravZ = alpha * gravZ + (1 - alpha) * az
                 }
+
+                val gForce = computeOrientationIndependentVerticalG(
+                    ax = ax,
+                    ay = ay,
+                    az = az,
+                    gx = gravX,
+                    gy = gravY,
+                    gz = gravZ
+                )
 
                 _liveVerticalGForce.value = (gForce * 100f).roundToInt() / 100f
 

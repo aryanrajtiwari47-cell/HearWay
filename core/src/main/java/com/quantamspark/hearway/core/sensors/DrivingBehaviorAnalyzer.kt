@@ -55,8 +55,9 @@ class DrivingBehaviorAnalyzer {
             )
         }
 
+        val priorSpeedMps = previousSpeedMps
         val dtSeconds = ((nowMillis - previousTimestampMs) / 1000.0f).coerceAtLeast(0.1f)
-        val accelMps2 = (currentSpeedMps - previousSpeedMps) / dtSeconds
+        val accelMps2 = (currentSpeedMps - priorSpeedMps) / dtSeconds
 
         previousTimestampMs = nowMillis
         previousSpeedMps = currentSpeedMps
@@ -95,7 +96,9 @@ class DrivingBehaviorAnalyzer {
         }
 
         // 3. Collective Ghost-Braking (Sudden emergency slowdown from highway speed)
-        if (accelMps2 <= GHOST_BRAKE_DECEL_MPS2 && currentSpeedKmh >= MIN_HIGHWAY_SPEED_KMH) {
+        if (accelMps2 <= GHOST_BRAKE_DECEL_MPS2 &&
+            (priorSpeedMps * 3.6f >= MIN_HIGHWAY_SPEED_KMH || currentSpeedKmh >= MIN_HIGHWAY_SPEED_KMH)
+        ) {
             return BehaviorEvaluationResult(
                 classification = ClassifiedVehicleBehavior.GHOST_BRAKING_EVENT,
                 decelerationMps2 = accelMps2,

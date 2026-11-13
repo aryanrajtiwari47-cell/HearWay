@@ -204,14 +204,19 @@ class CorridorCacheRepository(
         return@withContext localEntity
     }
 
-    suspend fun confirmHazardByUpcomingDriver(hazardId: String): Int = withContext(Dispatchers.IO) {
-        hazardDao.incrementHazardConfirmation(
+    suspend fun confirmHazardByUpcomingDriver(
+        hazardId: String,
+        deviceHash: String? = null
+    ): Int = withContext(Dispatchers.IO) {
+        val hash = deviceHash ?: securityManager.getAnonymousDeviceHash()
+        val isFirstTime = hazardDao.confirmHazardAntiSpoof(
             hazardId = hazardId,
+            deviceHash = hash,
             updatedAt = System.currentTimeMillis()
         )
         var finalCount = hazardDao.getHazardById(hazardId)?.confirmationsCount ?: 1
 
-        if (networkMonitor.isOnline.value) {
+        if (isFirstTime && networkMonitor.isOnline.value) {
             try {
                 val response = apiService.confirmExistingHazard(hazardId)
                 if (response.isSuccessful) {
