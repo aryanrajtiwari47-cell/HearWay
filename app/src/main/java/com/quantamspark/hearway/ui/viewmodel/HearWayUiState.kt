@@ -141,8 +141,9 @@ data class HearWayUiState(
     val csvLoggedSamplesCount: Int = 0,
     val lastCsvStatusToast: String? = null,
 
-    val v2vVehicleVisibilityEnabled: Boolean = true,
-    val isVehicleVisibilityOn: Boolean = true,
+    val v2vVehicleVisibilityEnabled: Boolean = false,
+    val isVehicleVisibilityOn: Boolean = false,
+    val cameraDmsEnabled: Boolean = false,
     val nearbyPeerVehicles: List<NearbyPeerVehicleUiModel> = emptyList(),
     val nearbyV2vVehicles: List<V2vBeaconDto> = emptyList(),
 

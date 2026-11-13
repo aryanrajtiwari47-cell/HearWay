@@ -80,6 +80,26 @@ class HearWayCoreAlgorithmsTest {
         assertTrue(lowBreakdown.totalConfidencePercent < 70)
     }
 
+    @Test
+    fun `four pillar confidence requires at least 3 distinct devices and rejects 2-device sybil attempt`() {
+        val sybilAttempt = ZeroTouchAnomalyAndV2vEngine.computeFourPillarConfidence(
+            confirmationsCount = 2,
+            isDevOrOsmVerified = false,
+            imuJoltPings = 2,
+            ghostBrakingPings = 0
+        )
+        assertTrue("Score may reach 70 threshold", sybilAttempt.totalConfidencePercent >= 70)
+        assertFalse("Cannot be verified without >= 3 distinct devices or OSM verification", sybilAttempt.isVerified)
+
+        val verifiedWithThree = ZeroTouchAnomalyAndV2vEngine.computeFourPillarConfidence(
+            confirmationsCount = 3,
+            isDevOrOsmVerified = false,
+            imuJoltPings = 1,
+            ghostBrakingPings = 0
+        )
+        assertTrue(verifiedWithThree.isVerified)
+    }
+
     // ========================================================================
     // 4. DrivingBehaviorAnalyzer (Ghost-Braking, Swerving, Reckless V2V) Tests
     // ========================================================================

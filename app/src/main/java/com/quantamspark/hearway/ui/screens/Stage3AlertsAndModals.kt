@@ -369,6 +369,7 @@ fun CleanSettingsScreen(
     onToggleAudio: (Boolean) -> Unit,
     onToggleOffline: (Boolean) -> Unit,
     onToggleV2vVisibility: (Boolean) -> Unit = {},
+    onToggleCameraDms: (Boolean) -> Unit = {},
     onToggleCsvRecording: () -> Unit = {},
     onTagMlEvent: (String) -> Unit = {},
     onClearAllPins: () -> Unit,
@@ -444,6 +445,29 @@ fun CleanSettingsScreen(
                         checked = uiState.isVehicleVisibilityOn,
                         onCheckedChange = onToggleV2vVisibility,
                         colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF0284C7))
+                    )
+                }
+
+                Divider(modifier = Modifier.padding(vertical = 8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Front-Camera Driver Monitoring (DMS)", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Real-time on-device eye closure (EAR) and yawn (MAR) tracking via ML Kit Face Detection. Completely private (0 frames stored or uploaded). Thermal watchdog auto-disables camera at 42°C.",
+                            fontSize = 12.sp,
+                            color = HearWayPalette.TextSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = uiState.cameraDmsEnabled,
+                        onCheckedChange = onToggleCameraDms,
+                        colors = SwitchDefaults.colors(checkedTrackColor = HearWayPalette.BrandBlue)
                     )
                 }
 
@@ -535,33 +559,42 @@ fun CleanSettingsScreen(
 
                     if (uiState.isCsvDatasetLogging) {
                         Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            "Tap to tag active 1.5s drive window:",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = HearWayPalette.TextSecondary
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf("POTHOLE", "SPEED_BREAKER", "HARD_BRAKE", "ROUGH_PATCH").forEach { label ->
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFFF3F4F6),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable { onTagMlEvent(label) }
-                                ) {
-                                    Text(
-                                        text = label.replace("_", " "),
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF1F2937),
-                                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp),
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
+                        if (uiState.speedKmh > 5f) {
+                            Text(
+                                "⚠️ Tagging buttons locked above 5 km/h to prevent driver distraction. Use voice tagging or tag when parked.",
+                                fontSize = 11.sp,
+                                color = HearWayPalette.ThreatRed,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        } else {
+                            Text(
+                                "Tap to retroactively tag past 1.5s drive window:",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = HearWayPalette.TextSecondary
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("POTHOLE", "SPEED_BREAKER", "HARD_BRAKE", "ROUGH_PATCH").forEach { label ->
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFFF3F4F6),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { onTagMlEvent(label) }
+                                    ) {
+                                        Text(
+                                            text = label.replace("_", " "),
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF1F2937),
+                                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp),
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -153,6 +153,8 @@ class LiveCameraDmsAnalyzer(
                         headPitchDeg = headPitch,
                         nowMillis = now
                     )
+                } else {
+                    dmsEngine.onNoFaceDetected(now)
                 }
             }
             .addOnCompleteListener {

@@ -26,46 +26,36 @@ enum class DriverFatigueLevel(
     val isWarning: Boolean,
     val isCriticalOverride: Boolean
 ) {
-    ATTENTIVE(
-        badgeTitle = "DMS: Attentive",
-        isWarning = false,
-        isCriticalOverride = false
-    ),
-    YAWN_FATIGUE(
-        badgeTitle = "DMS: Yawn / Fatigue",
-        isWarning = true,
-        isCriticalOverride = false
-    ),
-    MICROSLEEP_CRITICAL(
-        badgeTitle = "DMS: Micro-Sleep! Pull Over",
-        isWarning = true,
-        isCriticalOverride = true
-    ),
-    THERMAL_GYRO_FALLBACK(
-        badgeTitle = "DMS: Thermal Gyro Mode",
-        isWarning = false,
-        isCriticalOverride = false
-    )
+    CAMERA_DISABLED("DMS: Off (Enable in Settings)", false, false),
+    NO_FACE_DETECTED("DMS: No Face in Frame", false, false),
+    ATTENTIVE("DMS: Attentive", false, false),
+    YAWN_FATIGUE("DMS: Yawn / Fatigue", true, false),
+    MICROSLEEP_CRITICAL("DMS: Micro-Sleep! Pull Over", true, true),
+    THERMAL_GYRO_FALLBACK("DMS: Thermal Gyro Mode", false, false)
 }
 
 data class DmsTelemetrySnapshot(
-    val fatigueLevel: DriverFatigueLevel = DriverFatigueLevel.ATTENTIVE,
-    val eyeAspectRatio: Float = 0.31f,
-    val mouthAspectRatio: Float = 0.14f,
-    val headPitchDegrees: Float = -2.0f,
+    val fatigueLevel: DriverFatigueLevel = DriverFatigueLevel.CAMERA_DISABLED,
+    val eyeAspectRatio: Float = 0.0f,
+    val mouthAspectRatio: Float = 0.0f,
+    val headPitchDegrees: Float = 0.0f,
     val batteryTempCelsius: Float = 34.5f,
     val isThermalThrottled: Boolean = false,
-    val activeFps: Int = 15
+    val activeFps: Int = 0
 ) {
     val formattedHudBadge: String
-        get() = when {
-            isThermalThrottled ->
-                "🌡️ ${batteryTempCelsius}C • Gyro DMS Fallback"
-            fatigueLevel == DriverFatigueLevel.MICROSLEEP_CRITICAL ->
+        get() = when (fatigueLevel) {
+            DriverFatigueLevel.CAMERA_DISABLED ->
+                "👁️ DMS Off • ${batteryTempCelsius}C"
+            DriverFatigueLevel.NO_FACE_DETECTED ->
+                "👁️ DMS: Face Not Visible"
+            DriverFatigueLevel.THERMAL_GYRO_FALLBACK ->
+                "🌡️ ${batteryTempCelsius}C • Gyro Fallback"
+            DriverFatigueLevel.MICROSLEEP_CRITICAL ->
                 "🚨 Micro-Sleep (EAR ${String.format("%.2f", eyeAspectRatio)})"
-            fatigueLevel == DriverFatigueLevel.YAWN_FATIGUE ->
+            DriverFatigueLevel.YAWN_FATIGUE ->
                 "⚠️ Fatigue Yawn (MAR ${String.format("%.2f", mouthAspectRatio)})"
-            else ->
+            DriverFatigueLevel.ATTENTIVE ->
                 "👁️ EAR ${String.format("%.2f", eyeAspectRatio)} • ${batteryTempCelsius}C"
         }
 }
@@ -94,19 +84,17 @@ class DriverFatigueAndThermalEngine(context: Context) {
     private var eyeClosureStartMs: Long = 0L
     private var yawnStartMs: Long = 0L
     private var lastAlertSpokenMs: Long = 0L
+    private var lastFaceSeenMs: Long = 0L
 
     companion object {
         const val EAR_MICROSLEEP_THRESHOLD = 0.20f
         const val MAR_YAWN_THRESHOLD = 0.60f
         const val MICROSLEEP_DURATION_MS = 1_500L
         const val YAWN_DURATION_MS = 2_500L
+        const val FACE_LOST_TIMEOUT_MS = 2_000L
         const val THERMAL_CUTOFF_CELSIUS = 42.0f
         const val THERMAL_RECOVERY_CELSIUS = 39.5f
 
-        /**
-         * Standard 6-point Eye Aspect Ratio (EAR) equation used on MediaPipe Face Mesh landmarks:
-         * EAR = (||p2 - p6|| + ||p3 - p5||) / (2 * ||p1 - p4||)
-         */
         fun calculateEyeAspectRatio(
             p1x: Float, p1y: Float,
             p2x: Float, p2y: Float,
@@ -121,9 +109,6 @@ class DriverFatigueAndThermalEngine(context: Context) {
             return ((verticalA + verticalB) / (2.0 * horizontal)).toFloat()
         }
 
-        /**
-         * Mouth Aspect Ratio (MAR) vertical-to-horizontal lip opening ratio for yawn detection.
-         */
         fun calculateMouthAspectRatio(
             leftCornerX: Float, leftCornerY: Float,
             rightCornerX: Float, rightCornerY: Float,
@@ -141,6 +126,39 @@ class DriverFatigueAndThermalEngine(context: Context) {
         override fun onReceive(context: Context?, intent: Intent?) {
             val tenthsCelsius = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 345) ?: 345
             currentBatteryTempC = ((tenthsCelsius / 10.0f) * 10f).roundToInt() / 10f
+        }
+    }
+
+    fun setCameraDmsActiveState(enabled: Boolean) {
+        if (!enabled) {
+            eyeClosureStartMs = 0L
+            yawnStartMs = 0L
+            _dmsTelemetry.value = _dmsTelemetry.value.copy(
+                fatigueLevel = DriverFatigueLevel.CAMERA_DISABLED,
+                eyeAspectRatio = 0f,
+                mouthAspectRatio = 0f,
+                activeFps = 0
+            )
+        } else if (_dmsTelemetry.value.fatigueLevel == DriverFatigueLevel.CAMERA_DISABLED) {
+            _dmsTelemetry.value = _dmsTelemetry.value.copy(
+                fatigueLevel = DriverFatigueLevel.NO_FACE_DETECTED,
+                activeFps = 8
+            )
+        }
+    }
+
+    fun onNoFaceDetected(nowMillis: Long = System.currentTimeMillis()) {
+        val snap = _dmsTelemetry.value
+        if (snap.isThermalThrottled || snap.fatigueLevel == DriverFatigueLevel.CAMERA_DISABLED) return
+
+        if (lastFaceSeenMs == 0L || (nowMillis - lastFaceSeenMs) >= FACE_LOST_TIMEOUT_MS) {
+            eyeClosureStartMs = 0L
+            yawnStartMs = 0L
+            _dmsTelemetry.value = snap.copy(
+                fatigueLevel = DriverFatigueLevel.NO_FACE_DETECTED,
+                eyeAspectRatio = 0f,
+                mouthAspectRatio = 0f
+            )
         }
     }
 
@@ -176,10 +194,10 @@ class DriverFatigueAndThermalEngine(context: Context) {
                     )
                 } else if (!shouldThrottle && snap.isThermalThrottled) {
                     _dmsTelemetry.value = snap.copy(
-                        fatigueLevel = DriverFatigueLevel.ATTENTIVE,
+                        fatigueLevel = DriverFatigueLevel.NO_FACE_DETECTED,
                         batteryTempCelsius = currentBatteryTempC,
                         isThermalThrottled = false,
-                        activeFps = 15
+                        activeFps = 8
                     )
                 } else if (snap.batteryTempCelsius != currentBatteryTempC) {
                     _dmsTelemetry.value = snap.copy(batteryTempCelsius = currentBatteryTempC)
@@ -190,9 +208,6 @@ class DriverFatigueAndThermalEngine(context: Context) {
         }
     }
 
-    /**
-     * Evaluates a live MediaPipe landmark frame (15 FPS budget) when not thermally throttled.
-     */
     fun processFaceLandmarkRatios(
         ear: Float,
         mar: Float,
@@ -200,8 +215,8 @@ class DriverFatigueAndThermalEngine(context: Context) {
         nowMillis: Long = System.currentTimeMillis()
     ) {
         if (_dmsTelemetry.value.isThermalThrottled) return
+        lastFaceSeenMs = nowMillis
 
-        // 1. Check Micro-Sleep (EAR < 0.20 sustained for >= 1.5s)
         if (ear < EAR_MICROSLEEP_THRESHOLD) {
             if (eyeClosureStartMs == 0L) eyeClosureStartMs = nowMillis
             if ((nowMillis - eyeClosureStartMs) >= MICROSLEEP_DURATION_MS) {
@@ -218,7 +233,6 @@ class DriverFatigueAndThermalEngine(context: Context) {
             eyeClosureStartMs = 0L
         }
 
-        // 2. Check Severe Yawning (MAR > 0.60 sustained for >= 2.5s)
         if (mar > MAR_YAWN_THRESHOLD) {
             if (yawnStartMs == 0L) yawnStartMs = nowMillis
             if ((nowMillis - yawnStartMs) >= YAWN_DURATION_MS) {
@@ -239,19 +253,18 @@ class DriverFatigueAndThermalEngine(context: Context) {
             fatigueLevel = DriverFatigueLevel.ATTENTIVE,
             eyeAspectRatio = ear,
             mouthAspectRatio = mar,
-            headPitchDegrees = headPitchDeg
+            headPitchDegrees = headPitchDeg,
+            activeFps = 8
         )
     }
 
-    /**
-     * Cycles realistic EAR/MAR/Thermal states for classroom DTI and Android Auto demonstrations.
-     */
     fun cycleSimulatedDmsScenario() {
         val current = _dmsTelemetry.value
         val now = System.currentTimeMillis()
+        lastFaceSeenMs = now
 
-        when {
-            current.isThermalThrottled -> {
+        when (current.fatigueLevel) {
+            DriverFatigueLevel.CAMERA_DISABLED, DriverFatigueLevel.NO_FACE_DETECTED, DriverFatigueLevel.THERMAL_GYRO_FALLBACK -> {
                 currentBatteryTempC = 34.8f
                 _dmsTelemetry.value = DmsTelemetrySnapshot(
                     fatigueLevel = DriverFatigueLevel.ATTENTIVE,
@@ -260,48 +273,25 @@ class DriverFatigueAndThermalEngine(context: Context) {
                     headPitchDegrees = -2.0f,
                     batteryTempCelsius = 34.8f,
                     isThermalThrottled = false,
-                    activeFps = 15
+                    activeFps = 8
                 )
             }
-
-            current.fatigueLevel == DriverFatigueLevel.ATTENTIVE -> {
-                emitFatigueState(
-                    level = DriverFatigueLevel.YAWN_FATIGUE,
-                    ear = 0.25f,
-                    mar = 0.68f,
-                    pitch = -6.5f,
-                    nowMillis = now
-                )
+            DriverFatigueLevel.ATTENTIVE -> {
+                emitFatigueState(DriverFatigueLevel.YAWN_FATIGUE, 0.25f, 0.68f, -6.5f, now)
             }
-
-            current.fatigueLevel == DriverFatigueLevel.YAWN_FATIGUE -> {
-                emitFatigueState(
-                    level = DriverFatigueLevel.MICROSLEEP_CRITICAL,
-                    ear = 0.13f,
-                    mar = 0.18f,
-                    pitch = -19.0f,
-                    nowMillis = now
-                )
+            DriverFatigueLevel.YAWN_FATIGUE -> {
+                emitFatigueState(DriverFatigueLevel.MICROSLEEP_CRITICAL, 0.13f, 0.18f, -19.0f, now)
             }
-
-            else -> {
-                // Demonstrate 42°C+ Thermal Protection Fallback
+            DriverFatigueLevel.MICROSLEEP_CRITICAL -> {
                 currentBatteryTempC = 43.2f
                 _dmsTelemetry.value = DmsTelemetrySnapshot(
                     fatigueLevel = DriverFatigueLevel.THERMAL_GYRO_FALLBACK,
-                    eyeAspectRatio = 0.30f,
-                    mouthAspectRatio = 0.15f,
+                    eyeAspectRatio = 0.0f,
+                    mouthAspectRatio = 0.0f,
                     headPitchDegrees = 0.0f,
                     batteryTempCelsius = 43.2f,
                     isThermalThrottled = true,
                     activeFps = 0
-                )
-                _emergencyAlerts.tryEmit(
-                    DmsEmergencyAlertEvent(
-                        level = DriverFatigueLevel.THERMAL_GYRO_FALLBACK,
-                        spokenWarning = "Battery temperature above 42 degrees. Camera paused. Switching to gyroscope lane monitoring.",
-                        shouldBroadcastAbnormalV2v = false
-                    )
                 )
             }
         }
@@ -320,16 +310,16 @@ class DriverFatigueAndThermalEngine(context: Context) {
             mouthAspectRatio = mar,
             headPitchDegrees = pitch,
             isThermalThrottled = false,
-            activeFps = 15
+            activeFps = 8
         )
 
         if ((nowMillis - lastAlertSpokenMs) >= 6_000L) {
             lastAlertSpokenMs = nowMillis
             val speech = when (level) {
                 DriverFatigueLevel.MICROSLEEP_CRITICAL ->
-                    "Emergency alert. Driver micro sleep detected. Eye aspect ratio critical. Pull over immediately."
+                    "Emergency alert. Driver micro sleep detected. Pull over safely."
                 DriverFatigueLevel.YAWN_FATIGUE ->
-                    "Advisory. Driver fatigue and yawning detected. Consider taking a rest break on N H 5."
+                    "Advisory. Driver fatigue detected. Consider taking a rest break."
                 else -> ""
             }
             if (speech.isNotBlank()) {

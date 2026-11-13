@@ -21,29 +21,49 @@ class SecurityAndModeManager(context: Context) {
         Context.MODE_PRIVATE
     )
 
+    // Default to USER_PRODUCTION_VERIFIED_ONLY so unverified noise is hidden by default
     private val _operationalMode = MutableStateFlow(loadSavedMode())
     val operationalMode: StateFlow<HearWayOperationalMode> = _operationalMode.asStateFlow()
 
     val isClassroomDemoMode: StateFlow<Boolean> = MutableStateFlow(false)
 
+    // V2V Visibility defaults to OFF for privacy
     private val _v2vVisibilityEnabled = MutableStateFlow(
-        prefs.getBoolean("v2v_vehicle_visibility_enabled", true)
+        prefs.getBoolean("v2v_vehicle_visibility_enabled", false)
     )
     val v2vVisibilityEnabled: StateFlow<Boolean> = _v2vVisibilityEnabled.asStateFlow()
+
+    // Camera DMS defaults to OFF and can be toggled anytime in Settings
+    private val _cameraDmsEnabled = MutableStateFlow(
+        prefs.getBoolean("camera_dms_enabled", false)
+    )
+    val cameraDmsEnabled: StateFlow<Boolean> = _cameraDmsEnabled.asStateFlow()
 
     private val _hasAcceptedPrivacyConsent = MutableStateFlow(
         prefs.getBoolean("has_accepted_privacy_consent", false)
     )
     val hasAcceptedPrivacyConsent: StateFlow<Boolean> = _hasAcceptedPrivacyConsent.asStateFlow()
 
-    val anonymousDeviceHash: String by lazy { getOrCreateDeviceVoterHash() }
+    val persistentVoterToken: String by lazy { getOrCreateVoterToken() }
+    val anonymousDeviceHash: String get() = persistentVoterToken
+
+    @Volatile
+    private var cachedEphemeralV2vId: String = ""
+
+    @Volatile
+    private var ephemeralRotationTimestampMs: Long = 0L
 
     private fun loadSavedMode(): HearWayOperationalMode {
-        val raw = prefs.getString("operational_mode", HearWayOperationalMode.DEVELOPER_PERSONAL_PREFERENCE.name)
+        val raw = prefs.getString(
+            "operational_mode",
+            HearWayOperationalMode.USER_PRODUCTION_VERIFIED_ONLY.name
+        )
         return try {
-            HearWayOperationalMode.valueOf(raw ?: HearWayOperationalMode.DEVELOPER_PERSONAL_PREFERENCE.name)
+            HearWayOperationalMode.valueOf(
+                raw ?: HearWayOperationalMode.USER_PRODUCTION_VERIFIED_ONLY.name
+            )
         } catch (_: Exception) {
-            HearWayOperationalMode.DEVELOPER_PERSONAL_PREFERENCE
+            HearWayOperationalMode.USER_PRODUCTION_VERIFIED_ONLY
         }
     }
 
@@ -55,6 +75,14 @@ class SecurityAndModeManager(context: Context) {
     fun setV2vVehicleVisibility(enabled: Boolean) {
         prefs.edit().putBoolean("v2v_vehicle_visibility_enabled", enabled).apply()
         _v2vVisibilityEnabled.value = enabled
+        if (enabled) {
+            rotateEphemeralV2vIdNow()
+        }
+    }
+
+    fun setCameraDmsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("camera_dms_enabled", enabled).apply()
+        _cameraDmsEnabled.value = enabled
     }
 
     fun acceptPrivacyAndTelemetryConsent() {
@@ -62,12 +90,29 @@ class SecurityAndModeManager(context: Context) {
         _hasAcceptedPrivacyConsent.value = true
     }
 
-    private fun getOrCreateDeviceVoterHash(): String {
-        val existing = prefs.getString("anon_voter_hash", null)
+    /**
+     * Returns a 15-minute rotating session ID for V2V beacons that is cryptographically
+     * separate from persistentVoterToken, preventing cross-tracking.
+     */
+    fun getRotatingEphemeralV2vId(nowMillis: Long = System.currentTimeMillis()): String {
+        if (cachedEphemeralV2vId.isBlank() || (nowMillis - ephemeralRotationTimestampMs) > 15 * 60 * 1000L) {
+            rotateEphemeralV2vIdNow(nowMillis)
+        }
+        return cachedEphemeralV2vId
+    }
+
+    private fun rotateEphemeralV2vIdNow(nowMillis: Long = System.currentTimeMillis()) {
+        ephemeralRotationTimestampMs = nowMillis
+        cachedEphemeralV2vId = "V2V-" + UUID.randomUUID().toString().replace("-", "").take(10).uppercase(Locale.ROOT)
+    }
+
+    private fun getOrCreateVoterToken(): String {
+        val existing = prefs.getString("anon_voter_token", null)
+            ?: prefs.getString("anon_voter_hash", null)
         if (!existing.isNullOrBlank()) return existing
 
-        val generated = "VOTER-" + UUID.randomUUID().toString().replace("-", "").take(12).uppercase(Locale.ROOT)
-        prefs.edit().putString("anon_voter_hash", generated).apply()
+        val generated = "TOK-" + UUID.randomUUID().toString().replace("-", "").take(16).uppercase(Locale.ROOT)
+        prefs.edit().putString("anon_voter_token", generated).apply()
         return generated
     }
 

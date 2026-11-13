@@ -49,7 +49,7 @@ interface HazardDao {
         """
         UPDATE corridor_hazards 
         SET imu_jolt_count = imu_jolt_count + 1,
-            is_verified = CASE WHEN (imu_jolt_count + 1) >= 2 THEN 1 ELSE is_verified END,
+            is_verified = CASE WHEN (imu_jolt_count + 1) >= 3 THEN 1 ELSE is_verified END,
             is_synced_to_cloud = 0,
             updated_at = :updatedAt
         WHERE hazard_id = :hazardId
@@ -67,6 +67,9 @@ interface HazardDao {
         """
     )
     suspend fun incrementGhostBrakeCount(hazardId: String, updatedAt: Long)
+
+    @Query("DELETE FROM corridor_hazards WHERE is_verified = 0 AND is_synced_to_cloud = 1 AND updated_at < :cutoffMillis")
+    suspend fun deleteStaleUnverifiedHazards(cutoffMillis: Long)
 
     @Query("DELETE FROM corridor_hazards")
     suspend fun clearAllHazards()

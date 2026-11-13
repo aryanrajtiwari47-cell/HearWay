@@ -2,6 +2,7 @@ package com.quantamspark.hearway.ui.viewmodel
 
 import android.content.Context
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.quantamspark.hearway.core.audio.AudioPriorityTier
 import com.quantamspark.hearway.core.audio.HandsFreeVoiceTagEngine
@@ -51,6 +52,8 @@ class HearWayViewModel(
     private val _uiState = MutableStateFlow(
         HearWayUiState(
             v2vVehicleVisibilityEnabled = securityManager.v2vVisibilityEnabled.value,
+            isVehicleVisibilityOn = securityManager.v2vVisibilityEnabled.value,
+            cameraDmsEnabled = securityManager.cameraDmsEnabled.value,
             showPrivacyConsentModal = !securityManager.hasAcceptedPrivacyConsent.value
         )
     )
@@ -67,6 +70,7 @@ class HearWayViewModel(
     init {
         zeroTouchEngine.startPassiveMonitoring()
         dmsEngine.startBackgroundMonitoring()
+        dmsEngine.setCameraDmsActiveState(securityManager.cameraDmsEnabled.value)
         observeRepositoryHazards()
         observeLiveHardwareGps()
         observePassiveImuJoltsAndKinematics()
@@ -74,7 +78,6 @@ class HearWayViewModel(
         observePhase4DmsAndThermalEngine()
         observeCsvLoggerTelemetry()
         startLiveV2vMeshConnectorLoop()
-        seedCleanSpacedNh5Corridor()
         loadInitialRouteAndWeather()
     }
 
@@ -108,10 +111,20 @@ class HearWayViewModel(
     }
 
     fun tagGroundTruthMlEvent(label: String) {
-        zeroTouchEngine.csvDataLogger.tagImmediateRoadEvent(label)
+        if (_uiState.value.speedKmh > 5f) {
+            _uiState.update {
+                it.copy(lastAutoDetectedJoltBanner = "⚠️ Tagging locked while moving (>5 km/h) for driver safety")
+            }
+            viewModelScope.launch {
+                delay(2500L)
+                _uiState.update { it.copy(lastAutoDetectedJoltBanner = null) }
+            }
+            return
+        }
+        zeroTouchEngine.csvDataLogger.tagRecentRoadEvent(label)
         viewModelScope.launch {
             _uiState.update {
-                it.copy(lastAutoDetectedJoltBanner = "📊 ML CSV Tagged: $label (1.5s window)")
+                it.copy(lastAutoDetectedJoltBanner = "📊 ML CSV Retroactively Tagged: $label (past 1.5s)")
             }
             delay(2500L)
             _uiState.update { it.copy(lastAutoDetectedJoltBanner = null) }
@@ -123,23 +136,21 @@ class HearWayViewModel(
         v2vConnectorJob = viewModelScope.launch {
             while (isActive) {
                 val state = _uiState.value
-                if (!state.forceOfflineSqliteMode && isValidCoordinate(state.carLat, state.carLon)) {
-                    if (state.v2vVehicleVisibilityEnabled) {
-                        val myBehavior = when {
-                            state.activeV2vAdvisory == V2vBehaviorType.RECKLESS_APPROACHING -> "RECKLESS"
-                            state.activeV2vAdvisory == V2vBehaviorType.ABNORMAL_SWERVING -> "ABNORMAL_SWERVING"
-                            state.isBroadcastingLearnerMode -> "LEARNER"
-                            else -> "VISIBLE_VEHICLE"
-                        }
-                        repository.broadcastV2vBeaconToMesh(
-                            latitude = state.carLat,
-                            longitude = state.carLon,
-                            bearingDegrees = state.bearingDegrees,
-                            speedKmh = state.speedKmh,
-                            behaviorType = myBehavior,
-                            forceVisibleOverride = true
-                        )
+                if (state.v2vVehicleVisibilityEnabled && state.isHardwareGpsLocked && !state.forceOfflineSqliteMode && isValidCoordinate(state.carLat, state.carLon)) {
+                    val myBehavior = when {
+                        state.activeV2vAdvisory == V2vBehaviorType.RECKLESS_APPROACHING -> "RECKLESS"
+                        state.activeV2vAdvisory == V2vBehaviorType.ABNORMAL_SWERVING -> "ABNORMAL_SWERVING"
+                        state.isBroadcastingLearnerMode -> "LEARNER"
+                        else -> "VISIBLE_VEHICLE"
                     }
+                    repository.broadcastV2vBeaconToMesh(
+                        latitude = state.carLat,
+                        longitude = state.carLon,
+                        bearingDegrees = state.bearingDegrees,
+                        speedKmh = state.speedKmh,
+                        behaviorType = myBehavior,
+                        forceVisibleOverride = true
+                    )
 
                     val remotePeers = repository.pollNearbyV2vBeacons(
                         latitude = state.carLat,
@@ -202,6 +213,13 @@ class HearWayViewModel(
                                 }
                             )
                         }
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            nearbyPeerVehicles = emptyList(),
+                            activeV2vAdvisory = V2vBehaviorType.NONE
+                        )
                     }
                 }
                 delay(3_500L)
@@ -900,11 +918,44 @@ class HearWayViewModel(
         _uiState.update { it.copy(forceOfflineSqliteMode = enabled) }
     }
 
+    fun toggleCameraDms(enabled: Boolean) {
+        securityManager.setCameraDmsEnabled(enabled)
+        dmsEngine.setCameraDmsActiveState(enabled)
+        _uiState.update { it.copy(cameraDmsEnabled = enabled) }
+    }
+
     override fun onCleared() {
         super.onCleared()
         v2vConnectorJob?.cancel()
         zeroTouchEngine.stopPassiveMonitoring()
         dmsEngine.stopBackgroundMonitoring()
         voiceTagEngine.shutdown()
+    }
+
+    companion object {
+        fun provideFactory(
+            context: Context,
+            repository: CorridorCacheRepository,
+            securityManager: SecurityAndModeManager,
+            voiceAlertManager: VoiceAlertManager,
+            voiceTagEngine: HandsFreeVoiceTagEngine,
+            routingEngine: HearWayRoutingAndSearchEngine,
+            zeroTouchEngine: ZeroTouchAnomalyAndV2vEngine,
+            dmsEngine: DriverFatigueAndThermalEngine
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return HearWayViewModel(
+                    context = context.applicationContext,
+                    repository = repository,
+                    securityManager = securityManager,
+                    voiceAlertManager = voiceAlertManager,
+                    voiceTagEngine = voiceTagEngine,
+                    routingEngine = routingEngine,
+                    zeroTouchEngine = zeroTouchEngine,
+                    dmsEngine = dmsEngine
+                ) as T
+            }
+        }
     }
 }

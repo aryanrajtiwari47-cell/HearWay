@@ -107,6 +107,9 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
         private const val JOLT_COOLDOWN_MS = 4500L
         private const val LOW_PASS_ALPHA = 0.82f
 
+        /**
+         * Projects 3D vector (vx, vy, vz) onto the unit gravity axis g_hat.
+         */
         fun projectOntoGravityAxis(
             vx: Float,
             vy: Float,
@@ -120,6 +123,30 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
             return (vx * (gx / gMag)) + (vy * (gy / gMag)) + (vz * (gz / gMag))
         }
 
+        /**
+         * Computes the orientation-independent horizontal acceleration magnitude in the road plane
+         * by subtracting the vertical gravity projection vector: ||a_horiz|| = ||a - (a . g_hat) g_hat||.
+         */
+        fun computeHorizontalPlaneMagnitude(
+            ax: Float,
+            ay: Float,
+            az: Float,
+            gx: Float,
+            gy: Float,
+            gz: Float
+        ): Float {
+            val gMag = sqrt(gx * gx + gy * gy + gz * gz)
+            if (gMag < 1e-3f) return sqrt(ax * ax + ay * ay)
+            val ux = gx / gMag
+            val uy = gy / gMag
+            val uz = gz / gMag
+            val vertScalar = (ax * ux) + (ay * uy) + (az * uz)
+            val hx = ax - vertScalar * ux
+            val hy = ay - vertScalar * uy
+            val hz = az - vertScalar * uz
+            return sqrt(hx * hx + hy * hy + hz * hz)
+        }
+
         fun computeFourPillarConfidence(
             confirmationsCount: Int,
             isDevOrOsmVerified: Boolean,
@@ -127,10 +154,12 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
             ghostBrakingPings: Int = 0
         ): FourPillarTrustBreakdown {
             val osmBase = if (isDevOrOsmVerified) 30 else 15
-            val imuScore = (imuJoltPings.coerceAtLeast(0) * 20).coerceAtMost(45)
+            val imuScore = (imuJoltPings.coerceAtLeast(0) * 15).coerceAtMost(45)
             val brakeScore = (ghostBrakingPings.coerceAtLeast(0) * 15).coerceAtMost(20)
             val crowdScore = (confirmationsCount.coerceAtLeast(0) * 15).coerceAtMost(45)
 
+            // Requires >= 3 distinct device confirmations or >= 3 distinct IMU jolts for verification
+            val isConsensusVerified = isDevOrOsmVerified || confirmationsCount >= 3 || imuJoltPings >= 3
             val total = (osmBase + imuScore + brakeScore + crowdScore).coerceIn(20, 99)
             return FourPillarTrustBreakdown(
                 totalConfidencePercent = total,
@@ -138,7 +167,7 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
                 imuJoltCount = imuJoltPings,
                 ghostBrakeCount = ghostBrakingPings,
                 crowdConfirmCount = confirmationsCount,
-                isVerified = total >= 70
+                isVerified = isConsensusVerified && total >= 70
             )
         }
     }
@@ -170,7 +199,7 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
     }
 
     fun simulateHardwareSuspensionJolt() {
-        csvDataLogger.tagImmediateRoadEvent("POTHOLE")
+        csvDataLogger.tagRecentRoadEvent("POTHOLE")
         val event = ImuSuspensionJoltEvent(
             peakGForce = 2.15f,
             speedKmhAtImpact = currentSpeedKmh.coerceAtLeast(58f),
@@ -225,7 +254,6 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
                     linZ = event.values[2]
                 }
 
-                // 1. Project onto gravity axis for orientation-independent vertical acceleration
                 val verticalAccelMps2 = projectOntoGravityAxis(
                     vx = linX,
                     vy = linY,
@@ -235,29 +263,32 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
                     gz = gravityVector[2]
                 )
 
-                // 2. Compute horizontal plane magnitude (for braking / lateral force)
-                val totalLinSq = linX * linX + linY * linY + linZ * linZ
-                val horizMag = sqrt((totalLinSq - verticalAccelMps2 * verticalAccelMps2).coerceAtLeast(0f))
-                val signedHorizMps2 = if (linY < 0f) -horizMag else horizMag
+                // Orientation-independent road-plane horizontal acceleration magnitude
+                val horizMagnitudeMps2 = computeHorizontalPlaneMagnitude(
+                    ax = linX,
+                    ay = linY,
+                    az = linZ,
+                    gx = gravityVector[0],
+                    gy = gravityVector[1],
+                    gz = gravityVector[2]
+                )
 
                 val gForce = 1.0f + (abs(verticalAccelMps2) / SensorManager.GRAVITY_EARTH)
                 _liveVerticalGForce.value = (gForce * 100f).roundToInt() / 100f
 
-                // 3. Log to 50Hz CSV if drive recording is active
                 csvDataLogger.appendSample(
                     timestampMs = now,
                     verticalAccelMps2 = verticalAccelMps2,
-                    lateralAccelMps2 = signedHorizMps2,
+                    horizontalAccelMps2 = horizMagnitudeMps2,
                     yawRateDegPerSec = recentTrueYawDegPerSec,
                     speedKmh = currentSpeedKmh,
                     latitude = currentLat,
                     longitude = currentLon
                 )
 
-                // 4. Run Model 1 & Model 2 (1D-CNN TFLite with Physics Window Fallback) every 0.5s
                 val prediction = mlRoadClassifier.appendSampleAndClassifyIfReady(
                     verticalAccelMps2 = verticalAccelMps2,
-                    lateralAccelMps2 = signedHorizMps2,
+                    horizontalAccelMps2 = horizMagnitudeMps2,
                     yawRateDegPerSec = recentTrueYawDegPerSec,
                     speedKmh = currentSpeedKmh
                 ) ?: return
@@ -266,6 +297,7 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
                     (now - lastJoltTimestampMs) > JOLT_COOLDOWN_MS
                 ) {
                     lastJoltTimestampMs = now
+                    csvDataLogger.tagRecentRoadEvent(prediction.predictedClass.name)
                     _joltEvents.tryEmit(
                         ImuSuspensionJoltEvent(
                             peakGForce = prediction.peakVerticalGForce,
@@ -291,7 +323,7 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
                             KinematicAnomalyEvent(
                                 type = kType,
                                 speedKmh = currentSpeedKmh,
-                                decelMps2 = signedHorizMps2,
+                                decelMps2 = -horizMagnitudeMps2,
                                 yawDegPerSec = recentTrueYawDegPerSec,
                                 latitude = currentLat,
                                 longitude = currentLon

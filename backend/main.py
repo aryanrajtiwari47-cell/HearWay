@@ -4,11 +4,16 @@ import os
 import sqlite3
 import time
 from typing import Optional
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from phase2_v2v_and_imu_router import phase2_router, verify_api_key
+from phase2_v2v_and_imu_router import (
+    compute_server_bound_identity,
+    get_required_api_key,
+    phase2_router,
+    verify_api_key,
+)
 
 DB_PATH = os.environ.get("HEARWAY_DB_PATH", "hearway_server.db")
 ALLOWED_ORIGINS = os.environ.get("HEARWAY_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:8000").split(",")
@@ -16,15 +21,15 @@ STALE_HAZARD_TTL_MS = 7 * 24 * 60 * 60 * 1000  # 7 days
 
 app = FastAPI(
     title="HearWay Highway Safety & V2V Telemetry Backend",
-    version="2.1.0",
+    version="2.2.0",
 )
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "X-HearWay-Key"],
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type", "X-HearWay-Key", "X-Device-Token", "X-Device-Hash"],
 )
 
 app.include_router(phase2_router)
@@ -50,20 +55,23 @@ def init_db() -> None:
             )
             """
         )
-        # Ensure imu_jolt_count column exists on older DB files
-        try:
-            conn.execute("ALTER TABLE hazards ADD COLUMN imu_jolt_count INTEGER NOT NULL DEFAULT 1")
-        except sqlite3.OperationalError:
-            pass
-
-        # Per-device uniqueness table so one user cannot confirm a hazard 3 times
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS hazard_confirmations (
                 hazard_id TEXT NOT NULL,
-                voter_hash TEXT NOT NULL,
+                voter_key TEXT NOT NULL,
                 confirmed_at INTEGER NOT NULL,
-                PRIMARY KEY (hazard_id, voter_hash)
+                PRIMARY KEY (hazard_id, voter_key)
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS hazard_imu_pings (
+                hazard_id TEXT NOT NULL,
+                device_key TEXT NOT NULL,
+                pinged_at INTEGER NOT NULL,
+                PRIMARY KEY (hazard_id, device_key)
             )
             """
         )
@@ -72,6 +80,8 @@ def init_db() -> None:
 
 @app.on_event("startup")
 def on_startup() -> None:
+    # Fail closed immediately if HEARWAY_API_KEY is unset or insecure
+    get_required_api_key()
     init_db()
 
 
@@ -82,12 +92,14 @@ class ReportHazardPayload(BaseModel):
     hazard_type: str = Field(..., max_length=48)
     severity: str = Field(default="HIGH", max_length=24)
     description: str = Field(default="Driver Reported Anomaly", max_length=160)
-    voter_hash: str = Field(default="anon_reporter", min_length=4, max_length=64)
+    device_token: Optional[str] = Field(default=None, max_length=64)
+    voter_hash: Optional[str] = Field(default=None, max_length=64)
 
 
 class ConfirmHazardPayload(BaseModel):
     hazard_id: str = Field(..., min_length=4, max_length=48)
-    voter_hash: str = Field(default="anon_driver", min_length=4, max_length=64)
+    device_token: Optional[str] = Field(default=None, max_length=64)
+    voter_hash: Optional[str] = Field(default=None, max_length=64)
 
 
 def compute_spatial_hash(lat: float, lon: float) -> str:
@@ -118,7 +130,6 @@ def sync_route_corridor(
     with sqlite3.connect(DB_PATH, timeout=10.0) as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
-        # Automatically expire unverified hazards older than 7 days
         cur.execute("DELETE FROM hazards WHERE is_verified = 0 AND updated_at < ?", (cutoff_ms,))
         conn.commit()
 
@@ -148,9 +159,10 @@ def sync_route_corridor(
 
 
 @app.post("/api/v1/report-hazard", dependencies=[Depends(verify_api_key)])
-def report_hazard(payload: ReportHazardPayload):
-    """Creates or merges a hazard report without allowing client-side developer verification bypass."""
+def report_hazard(payload: ReportHazardPayload, request: Request):
     hazard_id = compute_spatial_hash(payload.latitude, payload.longitude)
+    raw_token = payload.device_token or payload.voter_hash or "anon_reporter"
+    voter_key = compute_server_bound_identity(request, raw_token)
     now_ms = int(time.time() * 1000)
 
     with sqlite3.connect(DB_PATH, timeout=10.0) as conn:
@@ -159,7 +171,18 @@ def report_hazard(payload: ReportHazardPayload):
         cur.execute("SELECT confirmations_count FROM hazards WHERE hazard_id = ?", (hazard_id,))
         existing = cur.fetchone()
 
+        cur.execute(
+            "INSERT OR IGNORE INTO hazard_confirmations (hazard_id, voter_key, confirmed_at) VALUES (?, ?, ?)",
+            (hazard_id, voter_key, now_ms),
+        )
+        cur.execute(
+            "SELECT COUNT(*) AS cnt FROM hazard_confirmations WHERE hazard_id = ?",
+            (hazard_id,),
+        )
+        unique_voters = int(cur.fetchone()["cnt"])
+
         if existing is None:
+            is_verified = False  # Never verified on first report
             cur.execute(
                 """
                 INSERT INTO hazards (
@@ -179,22 +202,9 @@ def report_hazard(payload: ReportHazardPayload):
                     now_ms,
                 ),
             )
-            cur.execute(
-                "INSERT OR IGNORE INTO hazard_confirmations VALUES (?, ?, ?)",
-                (hazard_id, payload.voter_hash, now_ms),
-            )
             new_count = 1
-            is_verified = False
         else:
-            cur.execute(
-                "INSERT OR IGNORE INTO hazard_confirmations VALUES (?, ?, ?)",
-                (hazard_id, payload.voter_hash, now_ms),
-            )
-            cur.execute(
-                "SELECT COUNT(*) AS cnt FROM hazard_confirmations WHERE hazard_id = ?",
-                (hazard_id,),
-            )
-            new_count = max(int(existing["confirmations_count"]), int(cur.fetchone()["cnt"]))
+            new_count = unique_voters
             is_verified = new_count >= 3
             cur.execute(
                 """
@@ -217,23 +227,25 @@ def report_hazard(payload: ReportHazardPayload):
 @app.post("/api/v1/confirm-hazard", dependencies=[Depends(verify_api_key)])
 def confirm_hazard(
     payload: ConfirmHazardPayload,
-    x_device_hash: Optional[str] = Header(default=None),
+    request: Request,
+    x_device_token: Optional[str] = Header(default=None, alias="X-Device-Token"),
+    x_device_hash: Optional[str] = Header(default=None, alias="X-Device-Hash"),
 ):
-    """Enforces 1 vote per unique voter_hash so a single user cannot spam 3 confirmations."""
-    voter = (x_device_hash or payload.voter_hash).strip()
+    raw_token = x_device_token or x_device_hash or payload.device_token or payload.voter_hash or "anon_driver"
+    voter_key = compute_server_bound_identity(request, raw_token)
     now_ms = int(time.time() * 1000)
 
     with sqlite3.connect(DB_PATH, timeout=10.0) as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
-        cur.execute("SELECT confirmations_count, is_verified FROM hazards WHERE hazard_id = ?", (payload.hazard_id,))
+        cur.execute("SELECT is_verified, imu_jolt_count FROM hazards WHERE hazard_id = ?", (payload.hazard_id,))
         row = cur.fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Hazard ID not found")
 
         cur.execute(
-            "INSERT OR IGNORE INTO hazard_confirmations (hazard_id, voter_hash, confirmed_at) VALUES (?, ?, ?)",
-            (payload.hazard_id, voter, now_ms),
+            "INSERT OR IGNORE INTO hazard_confirmations (hazard_id, voter_key, confirmed_at) VALUES (?, ?, ?)",
+            (payload.hazard_id, voter_key, now_ms),
         )
         was_new_vote = cur.rowcount > 0
 
@@ -242,8 +254,7 @@ def confirm_hazard(
             (payload.hazard_id,),
         )
         unique_voters = int(cur.fetchone()["unique_voters"])
-        updated_count = max(int(row["confirmations_count"]) + (1 if was_new_vote else 0), unique_voters)
-        is_verified = updated_count >= 3 or bool(row["is_verified"])
+        is_verified = unique_voters >= 3 or int(row["imu_jolt_count"]) >= 3 or bool(row["is_verified"])
 
         cur.execute(
             """
@@ -251,13 +262,13 @@ def confirm_hazard(
             SET confirmations_count = ?, is_verified = ?, updated_at = ?
             WHERE hazard_id = ?
             """,
-            (updated_count, 1 if is_verified else 0, now_ms, payload.hazard_id),
+            (unique_voters, 1 if is_verified else 0, now_ms, payload.hazard_id),
         )
         conn.commit()
 
     return {
         "status": "confirmed" if was_new_vote else "already_confirmed_by_device",
         "hazardId": payload.hazard_id,
-        "confirmationsCount": updated_count,
+        "confirmationsCount": unique_voters,
         "isVerified": is_verified,
     }

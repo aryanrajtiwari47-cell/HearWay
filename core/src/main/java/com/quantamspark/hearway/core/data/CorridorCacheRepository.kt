@@ -75,6 +75,8 @@ class CorridorCacheRepository(
                         updatedAt = dto.updatedAt
                     )
                 }
+                val cutoff = System.currentTimeMillis() - (7 * 24 * 60 * 60 * 1000L)
+                hazardDao.deleteStaleUnverifiedHazards(cutoff)
                 if (mapped.isNotEmpty()) {
                     hazardDao.upsertHazards(mapped)
                 }
@@ -101,7 +103,7 @@ class CorridorCacheRepository(
         val mergedConfirmations = (existing?.confirmationsCount ?: 0) + initialConfirmations
         val mergedImuJolts = (existing?.imuJoltCount ?: 0) + initialImuJolts
         val mergedGhostBrakes = (existing?.ghostBrakeCount ?: 0) + initialGhostBrakes
-        val verifiedByConsensus = mergedConfirmations >= 3 || mergedImuJolts >= 2 || isDeveloperPersonalPreference
+        val verifiedByConsensus = mergedConfirmations >= 3 || mergedImuJolts >= 3 || isDeveloperPersonalPreference
 
         val entity = HazardEntity(
             hazardId = hazardId,
@@ -259,10 +261,11 @@ class CorridorCacheRepository(
     ) = withContext(Dispatchers.IO) {
         if (!networkMonitor.isCurrentlyConnected()) return@withContext
         val isVisible = forceVisibleOverride ?: securityManager.v2vVisibilityEnabled.value
+        val ephemeralId = securityManager.getRotatingEphemeralV2vId()
         try {
             apiService.publishV2vBeacon(
                 V2vBeaconRequestDto(
-                    vehicleHash = securityManager.anonymousDeviceHash,
+                    vehicleHash = ephemeralId,
                     latitude = latitude,
                     longitude = longitude,
                     bearingDegrees = bearingDegrees.toDouble(),
@@ -282,7 +285,7 @@ class CorridorCacheRepository(
     suspend fun removeV2vBeaconFromMesh() = withContext(Dispatchers.IO) {
         if (!networkMonitor.isCurrentlyConnected()) return@withContext
         try {
-            apiService.deleteV2vBeacon(securityManager.anonymousDeviceHash)
+            apiService.deleteV2vBeacon(securityManager.getRotatingEphemeralV2vId())
         } catch (_: Exception) {
             // Silent fallback when offline
         }
@@ -303,7 +306,7 @@ class CorridorCacheRepository(
                 longitude = longitude,
                 bearingDegrees = bearingDegrees.toDouble(),
                 radiusMeters = 500.0,
-                excludeVehicleHash = securityManager.anonymousDeviceHash
+                excludeVehicleHash = securityManager.getRotatingEphemeralV2vId()
             )
             res.beacons
         } catch (_: Exception) {

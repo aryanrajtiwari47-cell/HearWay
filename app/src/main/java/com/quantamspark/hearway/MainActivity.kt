@@ -72,6 +72,7 @@ import com.quantamspark.hearway.ui.theme.HearWayPalette
 import com.quantamspark.hearway.ui.theme.HearWayTheme
 import com.quantamspark.hearway.ui.viewmodel.HearWayViewModel
 import com.quantamspark.hearway.ui.viewmodel.NavigationStage
+import androidx.lifecycle.ViewModelProvider
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var voiceTagEngine: HandsFreeVoiceTagEngine
     private lateinit var dmsEngine: DriverFatigueAndThermalEngine
     private lateinit var liveCameraDmsAnalyzer: LiveCameraDmsAnalyzer
+    private lateinit var zeroTouchEngine: ZeroTouchAnomalyAndV2vEngine
     private lateinit var viewModel: HearWayViewModel
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,12 +91,12 @@ class MainActivity : ComponentActivity() {
         voiceTagEngine = HandsFreeVoiceTagEngine(applicationContext)
         dmsEngine = DriverFatigueAndThermalEngine(applicationContext)
         liveCameraDmsAnalyzer = LiveCameraDmsAnalyzer(applicationContext, dmsEngine)
+        zeroTouchEngine = ZeroTouchAnomalyAndV2vEngine(applicationContext)
 
         val networkMonitor = NetworkMonitor(applicationContext)
         val securityManager = SecurityAndModeManager(applicationContext)
         val database = HearWayDatabase.getInstance(applicationContext)
         val routingEngine = HearWayRoutingAndSearchEngine()
-        val zeroTouchEngine = ZeroTouchAnomalyAndV2vEngine(applicationContext)
 
         val repository = CorridorCacheRepository(
             context = applicationContext,
@@ -104,7 +106,7 @@ class MainActivity : ComponentActivity() {
             securityManager = securityManager
         )
 
-        viewModel = HearWayViewModel(
+        val factory = HearWayViewModel.provideFactory(
             context = applicationContext,
             repository = repository,
             securityManager = securityManager,
@@ -114,6 +116,7 @@ class MainActivity : ComponentActivity() {
             zeroTouchEngine = zeroTouchEngine,
             dmsEngine = dmsEngine
         )
+        viewModel = ViewModelProvider(this, factory)[HearWayViewModel::class.java]
 
         OfflineOutboxSyncWorker.enqueueWhenNetworkAvailable(applicationContext)
 
@@ -129,10 +132,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (::liveCameraDmsAnalyzer.isInitialized) liveCameraDmsAnalyzer.shutdown()
-        if (::dmsEngine.isInitialized) dmsEngine.stopBackgroundMonitoring()
-        if (::voiceTagEngine.isInitialized) voiceTagEngine.shutdown()
-        if (::voiceAlertManager.isInitialized) voiceAlertManager.shutdown()
+        if (isFinishing) {
+            if (::zeroTouchEngine.isInitialized) zeroTouchEngine.stopPassiveMonitoring()
+            if (::liveCameraDmsAnalyzer.isInitialized) liveCameraDmsAnalyzer.shutdown()
+            if (::dmsEngine.isInitialized) dmsEngine.stopBackgroundMonitoring()
+            if (::voiceTagEngine.isInitialized) voiceTagEngine.shutdown()
+            if (::voiceAlertManager.isInitialized) voiceAlertManager.shutdown()
+        }
     }
 }
 
@@ -291,6 +297,7 @@ fun HearWayGoogleMapsRoot(
                             Toast.LENGTH_SHORT
                         ).show()
                     },
+                    onToggleCameraDms = { viewModel.toggleCameraDms(it) },
                     onToggleAudio = { viewModel.toggleAudioAlerts(it) },
                     onToggleOffline = { viewModel.toggleOfflineMode(it) },
                     onToggleCsvRecording = {
