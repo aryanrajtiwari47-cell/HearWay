@@ -54,7 +54,7 @@ captures/
 ehthumbs.db
 Thumbs.db
 
-# Python Backend
+# Python Backend & ML Datasets
 __pycache__/
 *.py[cod]
 *$py.class
@@ -63,5 +63,12 @@ __pycache__/
 venv/
 env/
 ENV/
+.venv/
 backend/hearway_server.db
+backend/*.db
+*.db
+*.sqlite
+*.sqlite3
 backend/__pycache__/
+ml_training/csv_drives/*.csv
+ml_training/__pycache__/
