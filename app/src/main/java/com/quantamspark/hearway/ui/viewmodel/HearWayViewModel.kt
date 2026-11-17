@@ -113,7 +113,7 @@ class HearWayViewModel(
     fun tagGroundTruthMlEvent(label: String) {
         if (_uiState.value.speedKmh > 5f) {
             _uiState.update {
-                it.copy(lastAutoDetectedJoltBanner = "⚠️ Tagging locked while moving (>5 km/h) for driver safety")
+                it.copy(lastAutoDetectedJoltBanner = "Tagging locked while moving (>5 km/h) for driver safety")
             }
             viewModelScope.launch {
                 delay(2500L)
@@ -124,7 +124,7 @@ class HearWayViewModel(
         zeroTouchEngine.csvDataLogger.tagRecentRoadEvent(label)
         viewModelScope.launch {
             _uiState.update {
-                it.copy(lastAutoDetectedJoltBanner = "📊 ML CSV Retroactively Tagged: $label (past 1.5s)")
+                it.copy(lastAutoDetectedJoltBanner = "ML CSV Tagged: $label (past 1.5s)")
             }
             delay(2500L)
             _uiState.update { it.copy(lastAutoDetectedJoltBanner = null) }
@@ -486,7 +486,7 @@ class HearWayViewModel(
 
                 _uiState.update {
                     it.copy(
-                        lastVoiceTagResultBanner = "🎙️ Voice Intent: \"${cmd.rawTranscript}\" → ${cmd.hazardType}"
+                        lastVoiceTagResultBanner = "Voice Tag: \"${cmd.rawTranscript}\" : ${cmd.hazardType}"
                     )
                 }
 
@@ -687,6 +687,10 @@ class HearWayViewModel(
     fun returnToRoutePreview() {
         stopAutoDriveDemo()
         _uiState.update { it.copy(stage = NavigationStage.ROUTE_PREVIEW_PRECACHE) }
+    }
+
+    fun openDemoSimulationLab() {
+        _uiState.update { it.copy(stage = NavigationStage.DEMO_MODE_LAB) }
     }
 
     fun openSettings() {

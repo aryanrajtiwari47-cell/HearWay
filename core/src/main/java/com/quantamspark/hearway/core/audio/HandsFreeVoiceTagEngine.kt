@@ -34,10 +34,10 @@ data class ParsedVoiceHazardCommand(
 )
 
 enum class VoiceListenStatus(val badgeText: String, val isListening: Boolean) {
-    IDLE("🎙️ Voice-to-Tag", false),
-    LISTENING_FOR_TAG("🔴 Listening (Speak Hazard in English/Hindi)...", true),
-    LISTENING_FOR_CONFIRM("🔴 Say \"Confirm\" or \"Dismiss\"...", true),
-    PROCESSING("⚡ Parsing Highway Intent...", false)
+    IDLE("Voice-to-Tag", false),
+    LISTENING_FOR_TAG("Listening: Speak Hazard (English or Hindi)", true),
+    LISTENING_FOR_CONFIRM("Voice Confirm: Say \"Confirm\" or \"Dismiss\"", true),
+    PROCESSING("Parsing Highway Intent...", false)
 }
 
 class HandsFreeVoiceTagEngine(context: Context) {

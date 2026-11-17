@@ -46,17 +46,17 @@ data class DmsTelemetrySnapshot(
     val formattedHudBadge: String
         get() = when (fatigueLevel) {
             DriverFatigueLevel.CAMERA_DISABLED ->
-                "👁️ DMS Off • ${batteryTempCelsius}C"
+                "DMS Off • ${batteryTempCelsius.toInt()}°C"
             DriverFatigueLevel.NO_FACE_DETECTED ->
-                "👁️ DMS: Face Not Visible"
+                "DMS: Face Not Visible"
             DriverFatigueLevel.THERMAL_GYRO_FALLBACK ->
-                "🌡️ ${batteryTempCelsius}C • Gyro Fallback"
+                "${batteryTempCelsius.toInt()}°C • Gyro Mode"
             DriverFatigueLevel.MICROSLEEP_CRITICAL ->
-                "🚨 Micro-Sleep (EAR ${String.format("%.2f", eyeAspectRatio)})"
+                "Micro-Sleep (EAR ${String.format(java.util.Locale.US, "%.2f", eyeAspectRatio)})"
             DriverFatigueLevel.YAWN_FATIGUE ->
-                "⚠️ Fatigue Yawn (MAR ${String.format("%.2f", mouthAspectRatio)})"
+                "Fatigue Yawn (MAR ${String.format(java.util.Locale.US, "%.2f", mouthAspectRatio)})"
             DriverFatigueLevel.ATTENTIVE ->
-                "👁️ EAR ${String.format("%.2f", eyeAspectRatio)} • ${batteryTempCelsius}C"
+                "EAR ${String.format(java.util.Locale.US, "%.2f", eyeAspectRatio)} • ${batteryTempCelsius.toInt()}°C"
         }
 }
 

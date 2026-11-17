@@ -18,7 +18,8 @@ enum class NavigationStage {
     ROUTE_PREVIEW_PRECACHE,
     ACTIVE_DRIVING_COCKPIT,
     SETTINGS_SCREEN,
-    ANDROID_AUTO_PREVIEW
+    ANDROID_AUTO_PREVIEW,
+    DEMO_MODE_LAB
 }
 
 enum class V2vBehaviorType(

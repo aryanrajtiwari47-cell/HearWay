@@ -62,6 +62,7 @@ import com.quantamspark.hearway.core.security.SecurityAndModeManager
 import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
 import com.quantamspark.hearway.ui.HearWayLiveMapCanvas
 import com.quantamspark.hearway.ui.screens.CleanSettingsScreen
+import com.quantamspark.hearway.ui.screens.DemoSimulationLabScreen
 import com.quantamspark.hearway.ui.screens.InteractiveDestinationSearchModal
 import com.quantamspark.hearway.ui.screens.Phase4AndroidAutoSplitScreenCockpit
 import com.quantamspark.hearway.ui.screens.ReportAnomalyAndV2vModal
@@ -200,7 +201,8 @@ fun HearWayGoogleMapsRoot(
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (uiState.stage == NavigationStage.ROUTE_PREVIEW_PRECACHE ||
-            uiState.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT
+            uiState.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT ||
+            uiState.stage == NavigationStage.DEMO_MODE_LAB
         ) {
             HearWayLiveMapCanvas(
                 carLat = uiState.carLat,
@@ -233,17 +235,13 @@ fun HearWayGoogleMapsRoot(
                     uiState = uiState,
                     onOpenDestinationSearch = { viewModel.toggleSearchSheet(true) },
                     onStartNavigation = { viewModel.startNavigationCockpit() },
+                    onOpenDemoLab = { viewModel.openDemoSimulationLab() },
                     onOpenAndroidAutoHeadUnit = { viewModel.openAndroidAutoHeadUnitPreview() },
                     onToggleLearnerMode = { viewModel.toggleLearnerBroadcastMode() },
                     onOpenSettings = { viewModel.openSettings() },
-                    onResetCleanCorridorPins = {
-                        viewModel.seedCleanSpacedNh5Corridor()
-                        Toast.makeText(
-                            context,
-                            "NH-5 500m Corridor Pre-Cached (4 Verified Hazards)",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                    onRecenter = { viewModel.recenterCamera() },
+                    onToggleLayerMenu = { viewModel.toggleLayerMenu() },
+                    onSelectLayer = { viewModel.selectMapLayerMode(it) }
                 )
             }
 
@@ -268,6 +266,36 @@ fun HearWayGoogleMapsRoot(
                             "+1 Vote Recorded (1-Vote-Per-Device Enforced)",
                             Toast.LENGTH_SHORT
                         ).show()
+                    },
+                    onOpenDemoLab = { viewModel.openDemoSimulationLab() }
+                )
+            }
+
+            NavigationStage.DEMO_MODE_LAB -> {
+                DemoSimulationLabScreen(
+                    uiState = uiState,
+                    onBack = { viewModel.returnToRoutePreview() },
+                    onLaunchCockpit = { viewModel.startNavigationCockpit() },
+                    onToggleAutoDriveDemo = { viewModel.toggleAutoDriveDemo() },
+                    onSimulateImuJolt = {
+                        viewModel.triggerSimulatedImuJolt()
+                        Toast.makeText(context, "2.8g Pothole Jolt Injected!", Toast.LENGTH_SHORT).show()
+                    },
+                    onStartVoiceTagging = { viewModel.startHandsFreeVoiceTagging(false) },
+                    onSimulateVoiceTag = { viewModel.triggerSimulatedVoiceTag(false) },
+                    onCycleDmsStatus = { viewModel.cycleDmsSimulationState() },
+                    onToggleLearnerMode = { viewModel.toggleLearnerBroadcastMode() },
+                    onRestoreNh5Corridor = {
+                        viewModel.seedCleanSpacedNh5Corridor()
+                        Toast.makeText(context, "Clean NH-5 Corridor Restored!", Toast.LENGTH_SHORT).show()
+                    },
+                    onClearAllPins = {
+                        viewModel.clearAllHazardsFromDatabase()
+                        Toast.makeText(context, "All anomaly tags wiped!", Toast.LENGTH_SHORT).show()
+                    },
+                    onToggleCsvRecording = {
+                        val msg = viewModel.toggleCsvDriveRecording()
+                        Toast.makeText(context, "ML Logger: $msg", Toast.LENGTH_SHORT).show()
                     }
                 )
             }
