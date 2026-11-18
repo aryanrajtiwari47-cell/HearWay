@@ -222,7 +222,7 @@ fun Stage2ActiveHighwayCockpitOverlay(
                             color = Color.White.copy(alpha = 0.15f)
                         ) {
                             Text(
-                                text = "${uiState.activeRoute.primaryHighwayCode} Corridor",
+                                text = if (uiState.isFreeRideMode) "Free Cruise • Open Radar" else "${uiState.activeRoute.primaryHighwayCode} Corridor",
                                 color = Color(0xFFA7F3D0),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
@@ -486,7 +486,7 @@ fun Stage2ActiveHighwayCockpitOverlay(
             shadowElevation = 8.dp,
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 16.dp, bottom = 106.dp)
+                .padding(start = 16.dp, bottom = 120.dp)
                 .size(72.dp)
                 .border(
                     width = 3.dp,
@@ -517,7 +517,7 @@ fun Stage2ActiveHighwayCockpitOverlay(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 106.dp),
+                .padding(end = 16.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             FloatingActionButton(
@@ -586,17 +586,17 @@ fun Stage2ActiveHighwayCockpitOverlay(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
-                            text = "${uiState.remainingEtaMinutes} min",
+                            text = if (uiState.isFreeRideMode) "Free Cruise" else "${uiState.remainingEtaMinutes} min",
                             fontSize = 22.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color(0xFF15803D)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "(${uiState.remainingDistanceKm})",
+                            text = if (uiState.isFreeRideMode) "(Open Radar)" else "(${uiState.remainingDistanceKm})",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            color = HearWayPalette.TextSecondary
+                            color = if (uiState.isFreeRideMode) HearWayPalette.BrandBlue else HearWayPalette.TextSecondary
                         )
                     }
 

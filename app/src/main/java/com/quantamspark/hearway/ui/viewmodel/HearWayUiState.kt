@@ -88,7 +88,8 @@ data class HearWayUiState(
     val isAutoDriveDemoRunning: Boolean = false,
     val activeGeofenceMeters: Double = 150.0,
 
-    // Phase 1: Interactive Search & Turn-by-Turn OSRM Routing
+    // Phase 1: Interactive Search & Turn-by-Turn Routing
+    val isFreeRideMode: Boolean = false,
     val isSearchSheetExpanded: Boolean = false,
     val searchQuery: String = "",
     val searchSuggestions: List<PlaceSearchResult> = HearWayRoutingAndSearchEngine.INDIAN_HIGHWAY_PRESETS,

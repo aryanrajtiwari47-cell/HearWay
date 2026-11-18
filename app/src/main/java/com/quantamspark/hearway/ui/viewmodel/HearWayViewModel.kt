@@ -665,12 +665,38 @@ class HearWayViewModel(
         _uiState.update {
             it.copy(
                 stage = NavigationStage.ACTIVE_DRIVING_COCKPIT,
+                isFreeRideMode = false,
                 carLat = routeStart?.first ?: it.carLat,
                 carLon = routeStart?.second ?: it.carLon,
                 recenterTrigger = it.recenterTrigger + 1
             )
         }
         recalculateSpatialThreatRadar()
+    }
+
+    fun startFreeRideNavigation() {
+        _uiState.update {
+            it.copy(
+                stage = NavigationStage.ACTIVE_DRIVING_COCKPIT,
+                isFreeRideMode = true,
+                nextTurnInstruction = "Free Cruise • Live Spatial Hazard Radar Active",
+                recenterTrigger = it.recenterTrigger + 1
+            )
+        }
+        recalculateSpatialThreatRadar()
+    }
+
+    fun toggleFreeRideMode(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                isFreeRideMode = enabled,
+                nextTurnInstruction = if (enabled) {
+                    "Free Cruise • Live Spatial Hazard Radar Active"
+                } else {
+                    "Continue straight on ${it.activeRoute.primaryHighwayCode} towards ${it.activeRoute.destinationName}"
+                }
+            )
+        }
     }
 
     fun openAndroidAutoHeadUnitPreview() {

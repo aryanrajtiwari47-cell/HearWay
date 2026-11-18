@@ -235,13 +235,17 @@ fun HearWayGoogleMapsRoot(
                     uiState = uiState,
                     onOpenDestinationSearch = { viewModel.toggleSearchSheet(true) },
                     onStartNavigation = { viewModel.startNavigationCockpit() },
+                    onStartFreeRide = { viewModel.startFreeRideNavigation() },
+                    onToggleFreeRideMode = { viewModel.toggleFreeRideMode(it) },
                     onOpenDemoLab = { viewModel.openDemoSimulationLab() },
                     onOpenAndroidAutoHeadUnit = { viewModel.openAndroidAutoHeadUnitPreview() },
                     onToggleLearnerMode = { viewModel.toggleLearnerBroadcastMode() },
                     onOpenSettings = { viewModel.openSettings() },
                     onRecenter = { viewModel.recenterCamera() },
                     onToggleLayerMenu = { viewModel.toggleLayerMenu() },
-                    onSelectLayer = { viewModel.selectMapLayerMode(it) }
+                    onSelectLayer = { viewModel.selectMapLayerMode(it) },
+                    onStartVoiceTagging = { viewModel.startHandsFreeVoiceTagging(false) },
+                    onOpenReportSheet = { viewModel.openReportSheetAt(uiState.carLat, uiState.carLon) }
                 )
             }
 
