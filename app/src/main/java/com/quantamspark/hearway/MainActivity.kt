@@ -224,8 +224,8 @@ fun HearWayGoogleMapsRoot(
                 activeGeofenceMeters = uiState.activeGeofenceMeters,
                 evaluatedHazards = uiState.evaluatedHazards,
                 nearbyPeerVehicles = uiState.nearbyPeerVehicles,
-                routeWaypoints = uiState.activeRoute.polylineCoordinates,
-                trafficSegments = uiState.activeRoute.trafficSegments,
+                routeWaypoints = if (uiState.isFreeRideMode) emptyList() else uiState.activeRoute.polylineCoordinates,
+                trafficSegments = if (uiState.isFreeRideMode) emptyList() else uiState.activeRoute.trafficSegments,
                 mapLayerMode = uiState.mapLayerMode,
                 recenterTrigger = uiState.recenterTrigger,
                 onHazardPinClicked = { hazard ->
@@ -250,6 +250,7 @@ fun HearWayGoogleMapsRoot(
                     onStartNavigation = { viewModel.startNavigationCockpit() },
                     onStartFreeRide = { viewModel.startFreeRideNavigation() },
                     onToggleFreeRideMode = { viewModel.toggleFreeRideMode(it) },
+                    onSelectVehicleProfile = { viewModel.setVehicleProfile(it) },
                     onOpenDemoLab = { viewModel.openDemoSimulationLab() },
                     onOpenAndroidAutoHeadUnit = { viewModel.openAndroidAutoHeadUnitPreview() },
                     onToggleLearnerMode = { viewModel.toggleLearnerBroadcastMode() },

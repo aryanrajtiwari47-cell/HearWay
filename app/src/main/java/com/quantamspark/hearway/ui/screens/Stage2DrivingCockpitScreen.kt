@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
@@ -32,9 +33,11 @@ import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
+import com.quantamspark.hearway.core.security.VehicleProfile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -124,7 +127,7 @@ fun Stage2ActiveHighwayCockpitOverlay(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Navigation,
+                                    imageVector = if (uiState.isFreeRideMode) Icons.Default.Explore else Icons.Default.Navigation,
                                     contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier.size(22.dp)
@@ -133,17 +136,23 @@ fun Stage2ActiveHighwayCockpitOverlay(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = if (uiState.isOffRouteRerouting) {
+                                    text = if (uiState.isFreeRideMode) {
+                                        "Free Cruise"
+                                    } else if (uiState.isOffRouteRerouting) {
                                         "Recalculating..."
                                     } else {
                                         "${uiState.distanceToNextTurnMeters} m"
                                     },
                                     color = Color.White,
-                                    fontSize = 26.sp,
+                                    fontSize = if (uiState.isFreeRideMode) 22.sp else 26.sp,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = uiState.nextTurnInstruction,
+                                    text = if (uiState.isFreeRideMode) {
+                                        "Open Spatial Radar • Live V2V & Anomaly Defense"
+                                    } else {
+                                        uiState.nextTurnInstruction
+                                    },
                                     color = Color(0xFFD1FAE5),
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -234,6 +243,32 @@ fun Stage2ActiveHighwayCockpitOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            if (uiState.vehicleProfile == VehicleProfile.TWO_WHEELER) {
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = Color(0xFFFEF3C7)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.TwoWheeler,
+                                            contentDescription = null,
+                                            tint = Color(0xFFB45309),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = "Rider",
+                                            color = Color(0xFFB45309),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+
                             Surface(
                                 shape = RoundedCornerShape(4.dp),
                                 color = Color.White.copy(alpha = 0.15f)

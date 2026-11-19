@@ -53,7 +53,9 @@ import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SignalCellularConnectedNoInternet0Bar
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.Warning
+import com.quantamspark.hearway.core.security.VehicleProfile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -181,6 +183,7 @@ fun Stage1DestinationAndPreCacheOverlay(
     onStartNavigation: () -> Unit,
     onStartFreeRide: () -> Unit = {},
     onToggleFreeRideMode: (Boolean) -> Unit = {},
+    onSelectVehicleProfile: (VehicleProfile) -> Unit = {},
     onOpenDemoLab: () -> Unit,
     onOpenAndroidAutoHeadUnit: () -> Unit,
     onToggleLearnerMode: () -> Unit,
@@ -320,10 +323,44 @@ fun Stage1DestinationAndPreCacheOverlay(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (uiState.isFreeRideMode) "Free Ride Active" else "Free Ride Mode",
+                            text = if (uiState.isFreeRideMode) "Free Cruise (Active)" else "Free Cruise Mode",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (uiState.isFreeRideMode) Color(0xFF15803D) else HearWayPalette.TextPrimary
+                        )
+                    }
+                }
+
+                // 2-Wheeler Rider Mode Quick Chip
+                val isRider = uiState.vehicleProfile == VehicleProfile.TWO_WHEELER
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isRider) Color(0xFFFEF3C7) else Color.White,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            onSelectVehicleProfile(
+                                if (isRider) VehicleProfile.FOUR_WHEELER else VehicleProfile.TWO_WHEELER
+                            )
+                        }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.TwoWheeler,
+                            contentDescription = null,
+                            tint = if (isRider) Color(0xFFB45309) else HearWayPalette.TextPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isRider) "Rider Mode (Active)" else "2-Wheeler Rider Mode",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isRider) Color(0xFFB45309) else HearWayPalette.TextPrimary
                         )
                     }
                 }
