@@ -48,10 +48,16 @@ enum class V2vBehaviorType(
         voiceAnnouncement = "Caution. Vehicle with erratic lane behavior reported 190 meters ahead."
     ),
     RECKLESS_APPROACHING(
-        title = "High-Speed Reckless Vehicle (220m)",
+        title = "High-Speed Reckless Vehicle",
         subtitle = "Speed > 110 km/h + Rapid Lane Cuts • Hold left lane",
         badgeColor = Color(0xFFEF4444),
-        voiceAnnouncement = "Critical alert. High speed reckless vehicle approaching. Hold left lane."
+        voiceAnnouncement = "Critical alert. High speed reckless vehicle nearby. Hold left lane."
+    ),
+    HARD_BRAKE_AHEAD(
+        title = "Emergency Hard Braking Ahead",
+        subtitle = "Leading vehicle decelerating rapidly • Prepare to brake",
+        badgeColor = Color(0xFFDC2626),
+        voiceAnnouncement = "Emergency alert. Vehicle ahead braking hard. Slow down now."
     ),
     NORMAL_PEER_VISIBLE(
         title = "Connected Vehicle Ahead",
@@ -68,7 +74,8 @@ data class NearbyPeerVehicleUiModel(
     val bearingDegrees: Float,
     val speedKmh: Int,
     val distanceMeters: Int,
-    val behaviorType: String
+    val behaviorType: String,
+    val relativePosition: String = "AHEAD"
 )
 
 enum class DmsDriverStatus(val label: String, val isWarning: Boolean) {

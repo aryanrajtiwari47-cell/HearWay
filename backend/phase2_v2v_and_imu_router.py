@@ -103,6 +103,24 @@ def _haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> flo
     return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
+def _initial_bearing_degrees(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    dlon = math.radians(lon2 - lon1)
+    x = math.sin(dlon) * math.cos(phi2)
+    y = math.cos(phi1) * math.sin(phi2) - math.sin(phi1) * math.cos(phi2) * math.cos(dlon)
+    return (math.degrees(math.atan2(x, y)) + 360.0) % 360.0
+
+
+def _relative_position(listener_bearing: float, bearing_to_peer: float) -> str:
+    angle_diff = abs((listener_bearing - bearing_to_peer + 180.0) % 360.0 - 180.0)
+    if angle_diff <= 75.0:
+        return "AHEAD"
+    if angle_diff >= 105.0:
+        return "BEHIND"
+    return "ADJACENT"
+
+
 def _prune_expired_v2v_beacons() -> None:
     now = time.time()
     expired = [
@@ -162,11 +180,35 @@ def get_nearby_v2v_beacons(
         if dist > radius_meters:
             continue
 
-        heading_diff = abs((bearing - beacon["bearing_degrees"] + 180) % 360 - 180)
-        if heading_diff <= 45.0:
-            nearby.append({**beacon, "distance_meters": round(dist, 1)})
+        heading_diff = abs((bearing - beacon["bearing_degrees"] + 180.0) % 360.0 - 180.0)
+        # Allow same-direction traffic (<= 45 deg), or stationary test devices (< 5 km/h)
+        if heading_diff > 45.0 and beacon["speed_kmh"] >= 5.0:
+            continue
 
-    nearby.sort(key=lambda x: x["distance_meters"])
+        bearing_to_peer = _initial_bearing_degrees(lat, lon, beacon["latitude"], beacon["longitude"])
+        rel_pos = "AHEAD" if dist < 8.0 else _relative_position(bearing, bearing_to_peer)
+        behavior = beacon["behavior_type"]
+
+        # Only alert on vehicles behind you if they are RECKLESS approaching rapidly
+        if rel_pos == "BEHIND" and behavior != "RECKLESS":
+            continue
+
+        nearby.append(
+            {
+                **beacon,
+                "distance_meters": round(dist, 1),
+                "relative_position": rel_pos,
+            }
+        )
+
+    priority_rank = {
+        "HARD_BRAKE": 0,
+        "RECKLESS": 1,
+        "ABNORMAL_SWERVING": 2,
+        "LEARNER": 3,
+        "VISIBLE_VEHICLE": 4,
+    }
+    nearby.sort(key=lambda x: (priority_rank.get(x["behavior_type"], 5), x["distance_meters"]))
     return {"count": len(nearby), "beacons": nearby}
 
 

@@ -364,4 +364,19 @@ class HearWayCoreAlgorithmsTest {
         )
         assertEquals(ImuRoadEventClass.POTHOLE, potholePred.predictedClass)
     }
+
+    @Test
+    fun `v2v beacon dto defaults relative position to AHEAD when omitted`() {
+        val dto = com.quantamspark.hearway.core.network.V2vBeaconDto(
+            beaconId = "BEACON-001",
+            vehicleHash = "HASH123",
+            latitude = 30.7000,
+            longitude = 76.7000,
+            bearingDegrees = 0.0,
+            speedKmh = 60.0,
+            behaviorType = "HARD_BRAKE",
+            distanceMeters = 45.0
+        )
+        assertEquals("AHEAD", dto.relativePosition)
+    }
 }

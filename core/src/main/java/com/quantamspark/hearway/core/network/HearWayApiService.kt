@@ -68,7 +68,8 @@ data class V2vBeaconDto(
     @SerializedName("bearing_degrees") val bearingDegrees: Double,
     @SerializedName("speed_kmh") val speedKmh: Double,
     @SerializedName("behavior_type") val behaviorType: String,
-    @SerializedName("distance_meters") val distanceMeters: Double
+    @SerializedName("distance_meters") val distanceMeters: Double,
+    @SerializedName("relative_position") val relativePosition: String = "AHEAD"
 )
 
 data class NearbyV2vResponseDto(

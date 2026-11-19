@@ -146,6 +146,7 @@ class HearWayViewModel(
                 val state = _uiState.value
                 if (state.v2vVehicleVisibilityEnabled && state.isHardwareGpsLocked && !state.forceOfflineSqliteMode && isValidCoordinate(state.carLat, state.carLon)) {
                     val myBehavior = when {
+                        state.activeV2vAdvisory == V2vBehaviorType.HARD_BRAKE_AHEAD -> "HARD_BRAKE"
                         state.activeV2vAdvisory == V2vBehaviorType.RECKLESS_APPROACHING -> "RECKLESS"
                         state.activeV2vAdvisory == V2vBehaviorType.ABNORMAL_SWERVING -> "ABNORMAL_SWERVING"
                         state.isBroadcastingLearnerMode -> "LEARNER"
@@ -174,13 +175,15 @@ class HearWayViewModel(
                             bearingDegrees = dto.bearingDegrees.toFloat(),
                             speedKmh = dto.speedKmh.roundToInt(),
                             distanceMeters = dto.distanceMeters.roundToInt(),
-                            behaviorType = dto.behaviorType
+                            behaviorType = dto.behaviorType,
+                            relativePosition = dto.relativePosition
                         )
                     }
 
                     val closestPeer = mappedPeers.firstOrNull()
                     if (closestPeer != null) {
                         val inferredAdvisory = when (closestPeer.behaviorType.uppercase()) {
+                            "HARD_BRAKE" -> V2vBehaviorType.HARD_BRAKE_AHEAD
                             "RECKLESS" -> V2vBehaviorType.RECKLESS_APPROACHING
                             "ABNORMAL_SWERVING" -> V2vBehaviorType.ABNORMAL_SWERVING
                             "LEARNER" -> V2vBehaviorType.LEARNER_AHEAD
@@ -194,17 +197,39 @@ class HearWayViewModel(
                             )
                         }
 
-                        if (announcedPeerVehicleHashes.add(closestPeer.vehicleHash) &&
+                        // Key by peer + behavior so escalation (e.g. VISIBLE_VEHICLE -> HARD_BRAKE) re-alerts immediately
+                        val alertKey = "${closestPeer.vehicleHash}_${inferredAdvisory.name}"
+                        if (announcedPeerVehicleHashes.add(alertKey) &&
                             state.audioAlertsEnabled
                         ) {
-                            val priority = if (inferredAdvisory == V2vBehaviorType.RECKLESS_APPROACHING) {
+                            val priority = if (inferredAdvisory == V2vBehaviorType.HARD_BRAKE_AHEAD ||
+                                inferredAdvisory == V2vBehaviorType.RECKLESS_APPROACHING
+                            ) {
                                 AudioPriorityTier.P1_IMMEDIATE_OVERRIDE
                             } else {
                                 AudioPriorityTier.P3_V2V_AND_ADVISORY
                             }
+                            val baseTitle = when (inferredAdvisory) {
+                                V2vBehaviorType.HARD_BRAKE_AHEAD -> "Emergency hard braking"
+                                V2vBehaviorType.RECKLESS_APPROACHING -> "High-speed reckless vehicle"
+                                V2vBehaviorType.ABNORMAL_SWERVING -> "Erratic lane behavior"
+                                V2vBehaviorType.LEARNER_AHEAD -> "Learner vehicle"
+                                V2vBehaviorType.NORMAL_PEER_VISIBLE -> "Connected vehicle"
+                                V2vBehaviorType.NONE -> ""
+                            }
+                            val dirPhrase = if (closestPeer.relativePosition == "BEHIND") {
+                                "approaching from behind"
+                            } else {
+                                "ahead"
+                            }
+                            val spokenText = if (baseTitle.isNotEmpty()) {
+                                "$baseTitle $dirPhrase, ${closestPeer.distanceMeters} meters."
+                            } else {
+                                "${closestPeer.distanceMeters} meters."
+                            }
                             voiceAlertManager.arbitrateAndSpeak(
-                                utteranceKey = "PEER_${closestPeer.vehicleHash}",
-                                spokenText = "${inferredAdvisory.title} at ${closestPeer.distanceMeters} meters.",
+                                utteranceKey = "PEER_$alertKey",
+                                spokenText = spokenText,
                                 priority = priority
                             )
                         }
@@ -230,7 +255,7 @@ class HearWayViewModel(
                         )
                     }
                 }
-                delay(3_500L)
+                delay(1_200L)
             }
         }
     }
@@ -409,9 +434,11 @@ class HearWayViewModel(
                             longitude = event.longitude,
                             decelMps2 = event.decelMps2
                         )
+                        // Immediately relay HARD_BRAKE V2V beacon to trailing vehicles within 500m
+                        triggerV2vAdvisory(V2vBehaviorType.HARD_BRAKE_AHEAD)
                         _uiState.update {
                             it.copy(
-                                lastAutoDetectedJoltBanner = "Pillar 3 Ghost-Braking Logged (${event.decelMps2.roundToInt()} m/s²)"
+                                lastAutoDetectedJoltBanner = "Hard Braking V2V Broadcasted (${event.decelMps2.roundToInt()} m/s²)"
                             )
                         }
                         delay(4000L)
@@ -848,6 +875,7 @@ class HearWayViewModel(
         if (type != V2vBehaviorType.NONE) {
             viewModelScope.launch {
                 val code = when (type) {
+                    V2vBehaviorType.HARD_BRAKE_AHEAD -> "HARD_BRAKE"
                     V2vBehaviorType.RECKLESS_APPROACHING -> "RECKLESS"
                     V2vBehaviorType.ABNORMAL_SWERVING -> "ABNORMAL_SWERVING"
                     V2vBehaviorType.LEARNER_AHEAD -> "LEARNER"
@@ -862,7 +890,9 @@ class HearWayViewModel(
                 )
             }
             if (state.audioAlertsEnabled) {
-                val priority = if (type == V2vBehaviorType.RECKLESS_APPROACHING) {
+                val priority = if (type == V2vBehaviorType.RECKLESS_APPROACHING ||
+                    type == V2vBehaviorType.HARD_BRAKE_AHEAD
+                ) {
                     AudioPriorityTier.P1_IMMEDIATE_OVERRIDE
                 } else {
                     AudioPriorityTier.P3_V2V_AND_ADVISORY
