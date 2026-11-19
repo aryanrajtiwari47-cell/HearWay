@@ -19,6 +19,7 @@ import com.quantamspark.hearway.core.navigation.HearWayRoutingAndSearchEngine
 import com.quantamspark.hearway.core.navigation.PlaceSearchResult
 import com.quantamspark.hearway.core.network.OfflineOutboxSyncWorker
 import com.quantamspark.hearway.core.security.SecurityAndModeManager
+import com.quantamspark.hearway.core.security.VehicleProfile
 import com.quantamspark.hearway.core.sensors.KinematicAnomalyType
 import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
 import com.quantamspark.hearway.ui.AnomalyThreatTier
@@ -54,6 +55,8 @@ class HearWayViewModel(
             v2vVehicleVisibilityEnabled = securityManager.v2vVisibilityEnabled.value,
             isVehicleVisibilityOn = securityManager.v2vVisibilityEnabled.value,
             cameraDmsEnabled = securityManager.cameraDmsEnabled.value,
+            vehicleProfile = securityManager.vehicleProfile.value,
+            audioAlertsEnabled = securityManager.audioAlertsEnabled.value,
             showPrivacyConsentModal = !securityManager.hasAcceptedPrivacyConsent.value
         )
     )
@@ -69,8 +72,13 @@ class HearWayViewModel(
 
     init {
         zeroTouchEngine.startPassiveMonitoring()
+        zeroTouchEngine.setVehicleProfile(securityManager.vehicleProfile.value)
         dmsEngine.startBackgroundMonitoring()
         dmsEngine.setCameraDmsActiveState(securityManager.cameraDmsEnabled.value)
+        dmsEngine.setRiderMode(
+            isRider = securityManager.vehicleProfile.value == VehicleProfile.TWO_WHEELER,
+            cameraDmsSettingEnabled = securityManager.cameraDmsEnabled.value
+        )
         observeRepositoryHazards()
         observeLiveHardwareGps()
         observePassiveImuJoltsAndKinematics()
@@ -942,6 +950,7 @@ class HearWayViewModel(
     }
 
     fun toggleAudioAlerts(enabled: Boolean) {
+        securityManager.setAudioAlertsEnabled(enabled)
         _uiState.update { it.copy(audioAlertsEnabled = enabled) }
     }
 
@@ -953,6 +962,27 @@ class HearWayViewModel(
         securityManager.setCameraDmsEnabled(enabled)
         dmsEngine.setCameraDmsActiveState(enabled)
         _uiState.update { it.copy(cameraDmsEnabled = enabled) }
+    }
+
+    fun setVehicleProfile(profile: VehicleProfile) {
+        securityManager.setVehicleProfile(profile)
+        zeroTouchEngine.setVehicleProfile(profile)
+        val isRider = profile == VehicleProfile.TWO_WHEELER
+        dmsEngine.setRiderMode(isRider, securityManager.cameraDmsEnabled.value)
+        _uiState.update { it.copy(vehicleProfile = profile) }
+    }
+
+    fun handleHardwareConfirmOrReportTrigger() {
+        val state = _uiState.value
+        val activeCritical = state.activeCriticalAlertHazard
+        if (activeCritical != null) {
+            confirmHazardPlusOne(activeCritical.entity.hazardId)
+            if (state.audioAlertsEnabled) {
+                voiceAlertManager.speakRawText("Confirmed hazard.", flush = false)
+            }
+        } else if (state.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT) {
+            openReportSheetAt(state.carLat, state.carLon)
+        }
     }
 
     override fun onCleared() {

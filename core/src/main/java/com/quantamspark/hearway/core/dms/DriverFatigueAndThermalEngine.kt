@@ -31,7 +31,8 @@ enum class DriverFatigueLevel(
     ATTENTIVE("DMS: Attentive", false, false),
     YAWN_FATIGUE("DMS: Yawn / Fatigue", true, false),
     MICROSLEEP_CRITICAL("DMS: Micro-Sleep! Pull Over", true, true),
-    THERMAL_GYRO_FALLBACK("DMS: Thermal Gyro Mode", false, false)
+    THERMAL_GYRO_FALLBACK("DMS: Thermal Gyro Mode", false, false),
+    RIDER_MODE_DMS_SUSPENDED("DMS: Rider Mode (Off)", false, false)
 }
 
 data class DmsTelemetrySnapshot(
@@ -57,6 +58,8 @@ data class DmsTelemetrySnapshot(
                 "Fatigue Yawn (MAR ${String.format(java.util.Locale.US, "%.2f", mouthAspectRatio)})"
             DriverFatigueLevel.ATTENTIVE ->
                 "EAR ${String.format(java.util.Locale.US, "%.2f", eyeAspectRatio)} • ${batteryTempCelsius.toInt()}°C"
+            DriverFatigueLevel.RIDER_MODE_DMS_SUSPENDED ->
+                "2W Rider Mode • DMS Off"
         }
 }
 
@@ -129,7 +132,39 @@ class DriverFatigueAndThermalEngine(context: Context) {
         }
     }
 
+    @Volatile private var isRiderModeActive: Boolean = false
+
+    fun setRiderMode(isRider: Boolean, cameraDmsSettingEnabled: Boolean) {
+        isRiderModeActive = isRider
+        if (isRider) {
+            eyeClosureStartMs = 0L
+            yawnStartMs = 0L
+            _dmsTelemetry.value = _dmsTelemetry.value.copy(
+                fatigueLevel = DriverFatigueLevel.RIDER_MODE_DMS_SUSPENDED,
+                eyeAspectRatio = 0f,
+                mouthAspectRatio = 0f,
+                activeFps = 0
+            )
+        } else {
+            if (_dmsTelemetry.value.fatigueLevel == DriverFatigueLevel.RIDER_MODE_DMS_SUSPENDED) {
+                _dmsTelemetry.value = _dmsTelemetry.value.copy(
+                    fatigueLevel = DriverFatigueLevel.CAMERA_DISABLED
+                )
+            }
+            setCameraDmsActiveState(cameraDmsSettingEnabled)
+        }
+    }
+
     fun setCameraDmsActiveState(enabled: Boolean) {
+        if (isRiderModeActive) {
+            _dmsTelemetry.value = _dmsTelemetry.value.copy(
+                fatigueLevel = DriverFatigueLevel.RIDER_MODE_DMS_SUSPENDED,
+                eyeAspectRatio = 0f,
+                mouthAspectRatio = 0f,
+                activeFps = 0
+            )
+            return
+        }
         if (!enabled) {
             eyeClosureStartMs = 0L
             yawnStartMs = 0L
@@ -149,7 +184,7 @@ class DriverFatigueAndThermalEngine(context: Context) {
 
     fun onNoFaceDetected(nowMillis: Long = System.currentTimeMillis()) {
         val snap = _dmsTelemetry.value
-        if (snap.isThermalThrottled || snap.fatigueLevel == DriverFatigueLevel.CAMERA_DISABLED) return
+        if (isRiderModeActive || snap.isThermalThrottled || snap.fatigueLevel == DriverFatigueLevel.CAMERA_DISABLED) return
 
         if (lastFaceSeenMs == 0L || (nowMillis - lastFaceSeenMs) >= FACE_LOST_TIMEOUT_MS) {
             eyeClosureStartMs = 0L
@@ -214,7 +249,7 @@ class DriverFatigueAndThermalEngine(context: Context) {
         headPitchDeg: Float,
         nowMillis: Long = System.currentTimeMillis()
     ) {
-        if (_dmsTelemetry.value.isThermalThrottled) return
+        if (isRiderModeActive || _dmsTelemetry.value.isThermalThrottled) return
         lastFaceSeenMs = nowMillis
 
         if (ear < EAR_MICROSLEEP_THRESHOLD) {
@@ -264,7 +299,10 @@ class DriverFatigueAndThermalEngine(context: Context) {
         lastFaceSeenMs = now
 
         when (current.fatigueLevel) {
-            DriverFatigueLevel.CAMERA_DISABLED, DriverFatigueLevel.NO_FACE_DETECTED, DriverFatigueLevel.THERMAL_GYRO_FALLBACK -> {
+            DriverFatigueLevel.CAMERA_DISABLED,
+            DriverFatigueLevel.NO_FACE_DETECTED,
+            DriverFatigueLevel.THERMAL_GYRO_FALLBACK,
+            DriverFatigueLevel.RIDER_MODE_DMS_SUSPENDED -> {
                 currentBatteryTempC = 34.8f
                 _dmsTelemetry.value = DmsTelemetrySnapshot(
                     fatigueLevel = DriverFatigueLevel.ATTENTIVE,

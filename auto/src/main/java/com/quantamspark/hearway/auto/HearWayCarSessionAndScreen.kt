@@ -28,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
@@ -76,6 +77,11 @@ class HearWayCarHeadUnitScreen(carContext: CarContext) : Screen(carContext), Def
     }
 
     override fun onStop(owner: LifecycleOwner) {
+        // Cancel active collectors without killing the parent SupervisorJob so returning to the screen resumes updates
+        screenScope.coroutineContext.cancelChildren()
+    }
+
+    override fun onDestroy(owner: LifecycleOwner) {
         screenScope.cancel()
     }
 

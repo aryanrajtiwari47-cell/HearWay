@@ -9,6 +9,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -35,6 +38,12 @@ class VoiceAlertManager(context: Context) : TextToSpeech.OnInitListener {
 
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        (appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+    } else {
+        @Suppress("DEPRECATION")
+        appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var tts: TextToSpeech? = null
@@ -127,6 +136,7 @@ class VoiceAlertManager(context: Context) : TextToSpeech.OnInitListener {
         val isExclusive = (priority == AudioPriorityTier.P1_IMMEDIATE_OVERRIDE)
         requestAudioFocus(exclusive = isExclusive)
         playPriorityChime(priority)
+        triggerPriorityHaptic(priority)
 
         val queueMode = if (priority.rank <= AudioPriorityTier.P2_CRITICAL_HAZARD.rank) {
             TextToSpeech.QUEUE_FLUSH
@@ -183,9 +193,45 @@ class VoiceAlertManager(context: Context) : TextToSpeech.OnInitListener {
         )
     }
 
+    private fun triggerPriorityHaptic(priority: AudioPriorityTier) {
+        val vib = vibrator ?: return
+        if (!vib.hasVibrator()) return
+        try {
+            val timings: LongArray
+            val amplitudes: IntArray
+            when (priority) {
+                AudioPriorityTier.P1_IMMEDIATE_OVERRIDE -> {
+                    timings = longArrayOf(0L, 420L, 90L, 420L)
+                    amplitudes = intArrayOf(0, 255, 0, 255)
+                }
+                AudioPriorityTier.P2_CRITICAL_HAZARD -> {
+                    timings = longArrayOf(0L, 220L, 100L, 220L)
+                    amplitudes = intArrayOf(0, 220, 0, 220)
+                }
+                AudioPriorityTier.P3_V2V_AND_ADVISORY -> {
+                    timings = longArrayOf(0L, 140L)
+                    amplitudes = intArrayOf(0, 160)
+                }
+                AudioPriorityTier.P4_ZERO_TOUCH_PROMPT -> {
+                    timings = longArrayOf(0L, 80L)
+                    amplitudes = intArrayOf(0, 110)
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vib.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vib.vibrate(timings, -1)
+            }
+        } catch (_: Exception) {
+            // Ignore if vibration service is unavailable
+        }
+    }
+
     private fun playPriorityChime(priority: AudioPriorityTier) {
         try {
-            val toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 88)
+            // Route chimes on STREAM_MUSIC so they play through Bluetooth helmet intercoms alongside TTS
+            val toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 88)
             when (priority) {
                 AudioPriorityTier.P1_IMMEDIATE_OVERRIDE -> {
                     toneGen.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 260)

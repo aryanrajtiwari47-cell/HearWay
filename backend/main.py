@@ -75,6 +75,12 @@ def init_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_hazards_lat_lon
+            ON hazards (latitude, longitude)
+            """
+        )
         conn.commit()
 
 
@@ -118,22 +124,42 @@ def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> floa
     return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
+_last_prune_ms: int = 0
+PRUNE_INTERVAL_MS = 5 * 60 * 1000  # Throttle TTL cleanup to at most once every 5 minutes
+
+
 @app.get("/api/v1/corridor/sync", dependencies=[Depends(verify_api_key)])
 def sync_route_corridor(
     lat: float = Query(..., ge=-90.0, le=90.0),
     lon: float = Query(..., ge=-180.0, le=180.0),
     radius_meters: float = Query(default=15000.0, ge=100.0, le=50000.0),
 ):
+    global _last_prune_ms
     now_ms = int(time.time() * 1000)
     cutoff_ms = now_ms - STALE_HAZARD_TTL_MS
+
+    # Bounding-box pre-filter using spatial index before exact Haversine check
+    lat_delta = radius_meters / 111_320.0
+    cos_lat = max(0.01, math.cos(math.radians(lat)))
+    lon_delta = radius_meters / (111_320.0 * cos_lat)
 
     with sqlite3.connect(DB_PATH, timeout=10.0) as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
-        cur.execute("DELETE FROM hazards WHERE is_verified = 0 AND updated_at < ?", (cutoff_ms,))
-        conn.commit()
+        if (now_ms - _last_prune_ms) >= PRUNE_INTERVAL_MS:
+            cur.execute("DELETE FROM hazards WHERE is_verified = 0 AND updated_at < ?", (cutoff_ms,))
+            conn.commit()
+            _last_prune_ms = now_ms
 
-        cur.execute("SELECT * FROM hazards")
+        cur.execute(
+            """
+            SELECT * FROM hazards
+            WHERE latitude BETWEEN ? AND ?
+              AND longitude BETWEEN ? AND ?
+              AND (is_verified = 1 OR updated_at >= ?)
+            """,
+            (lat - lat_delta, lat + lat_delta, lon - lon_delta, lon + lon_delta, cutoff_ms),
+        )
         rows = cur.fetchall()
 
     results = []

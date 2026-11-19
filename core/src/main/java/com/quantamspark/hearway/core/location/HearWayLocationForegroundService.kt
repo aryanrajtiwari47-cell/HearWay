@@ -145,26 +145,31 @@ class HearWayLocationForegroundService : Service() {
                         repository.sync500mRouteCorridor(telemetry.latitude, telemetry.longitude)
                     }
 
-                    // 2. Evaluate nearby hazards in background for hands-free TTS voice alerts
+                    // 2. Evaluate only the single closest hazard in radius and respect user audio mute setting
+                    if (!securityManager.audioAlertsEnabled.value) return@collectLatest
                     val dynamicRadarRadius = SpeedGeofenceEngine.calculateDynamicRadiusMeters(telemetry.speedKmh)
                     val hazards = repository.activeModeHazards.first()
 
-                    hazards.forEach { hazard ->
-                        val dist = HaversineEngine.calculateDistanceMeters(
-                            lat1 = telemetry.latitude,
-                            lon1 = telemetry.longitude,
-                            lat2 = hazard.latitude,
-                            lon2 = hazard.longitude
-                        )
-                        if (dist <= dynamicRadarRadius) {
-                            voiceAlertManager.speakHazardAlert(
-                                hazardId = hazard.hazardId,
-                                hazardType = hazard.hazardType.replace("_", " "),
-                                distanceMeters = dist.roundToInt(),
-                                speedKmh = telemetry.speedKmh.roundToInt(),
-                                forceImmediate = false
+                    val closestInRadius = hazards
+                        .map { hazard ->
+                            hazard to HaversineEngine.calculateDistanceMeters(
+                                lat1 = telemetry.latitude,
+                                lon1 = telemetry.longitude,
+                                lat2 = hazard.latitude,
+                                lon2 = hazard.longitude
                             )
                         }
+                        .filter { (_, dist) -> dist <= dynamicRadarRadius }
+                        .minByOrNull { (_, dist) -> dist }
+
+                    closestInRadius?.let { (hazard, dist) ->
+                        voiceAlertManager.speakHazardAlert(
+                            hazardId = hazard.hazardId,
+                            hazardType = hazard.hazardType.replace("_", " "),
+                            distanceMeters = dist.roundToInt(),
+                            speedKmh = telemetry.speedKmh.roundToInt(),
+                            forceImmediate = false
+                        )
                     }
                 }
         }

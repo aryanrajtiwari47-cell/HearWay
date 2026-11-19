@@ -64,21 +64,32 @@ class LiveCameraDmsAnalyzer(
         private const val FRAME_INTERVAL_MS = 125L
     }
 
+    private fun shouldCameraBeBound(telemetry: DmsTelemetrySnapshot): Boolean {
+        return !telemetry.isThermalThrottled &&
+            telemetry.fatigueLevel != DriverFatigueLevel.CAMERA_DISABLED &&
+            telemetry.fatigueLevel != DriverFatigueLevel.RIDER_MODE_DMS_SUSPENDED
+    }
+
     /**
-     * Binds front-camera ImageAnalysis to the given LifecycleOwner and watches the 42°C
-     * thermal watchdog so the camera hardware unbinds automatically if the phone overheats.
+     * Binds front-camera ImageAnalysis to the given LifecycleOwner only when DMS is enabled,
+     * not in 2-Wheeler Rider Mode, and below the 42°C thermal watchdog threshold.
      */
     fun startFrontCameraDms(lifecycleOwner: LifecycleOwner) {
         boundLifecycleOwner = lifecycleOwner
-        bindCameraUseCaseIfCool(lifecycleOwner)
+        if (shouldCameraBeBound(dmsEngine.dmsTelemetry.value)) {
+            bindCameraUseCaseIfCool(lifecycleOwner)
+        } else {
+            unbindCameraHardware()
+        }
 
         thermalWatchJob?.cancel()
         thermalWatchJob = thermalWatchScope.launch {
             dmsEngine.dmsTelemetry.collectLatest { telemetry ->
-                if (telemetry.isThermalThrottled && _isCameraDmsActive.value) {
-                    // Phone exceeded 42.0°C -> immediately unbind camera to drop heat
+                val shouldBind = shouldCameraBeBound(telemetry)
+                if (!shouldBind && _isCameraDmsActive.value) {
+                    // DMS disabled, Rider Mode active, or phone exceeded 42.0°C -> unbind camera immediately
                     unbindCameraHardware()
-                } else if (!telemetry.isThermalThrottled && !_isCameraDmsActive.value) {
+                } else if (shouldBind && !_isCameraDmsActive.value) {
                     boundLifecycleOwner?.let { bindCameraUseCaseIfCool(it) }
                 }
             }
@@ -86,11 +97,15 @@ class LiveCameraDmsAnalyzer(
     }
 
     private fun bindCameraUseCaseIfCool(lifecycleOwner: LifecycleOwner) {
-        if (dmsEngine.dmsTelemetry.value.isThermalThrottled) return
+        if (!shouldCameraBeBound(dmsEngine.dmsTelemetry.value)) return
 
         val providerFuture = ProcessCameraProvider.getInstance(appContext)
         providerFuture.addListener({
             try {
+                if (!shouldCameraBeBound(dmsEngine.dmsTelemetry.value)) {
+                    _isCameraDmsActive.value = false
+                    return@addListener
+                }
                 val provider = providerFuture.get()
                 cameraProvider = provider
 
@@ -117,9 +132,9 @@ class LiveCameraDmsAnalyzer(
     @SuppressLint("UnsafeOptInUsageError")
     override fun analyze(imageProxy: ImageProxy) {
         val now = System.currentTimeMillis()
-        // Enforce strict 8 FPS rate limit and respect 42°C thermal cutoff
+        // Enforce strict 8 FPS rate limit and respect DMS-off / Rider Mode / 42°C thermal cutoff
         if ((now - lastAnalyzedFrameTimestampMs) < FRAME_INTERVAL_MS ||
-            dmsEngine.dmsTelemetry.value.isThermalThrottled
+            !shouldCameraBeBound(dmsEngine.dmsTelemetry.value)
         ) {
             imageProxy.close()
             return

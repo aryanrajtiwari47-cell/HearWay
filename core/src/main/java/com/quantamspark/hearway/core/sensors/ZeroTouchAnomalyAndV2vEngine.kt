@@ -8,6 +8,7 @@ import android.hardware.SensorManager
 import com.quantamspark.hearway.core.ml.ImuDatasetCsvLogger
 import com.quantamspark.hearway.core.ml.ImuRoadEventClass
 import com.quantamspark.hearway.core.ml.ImuRoadEventClassifier
+import com.quantamspark.hearway.core.security.VehicleProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -102,6 +103,7 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
     private var lastJoltTimestampMs: Long = 0L
     private var lastKinematicEmitMs: Long = 0L
     private var recentTrueYawDegPerSec: Float = 0f
+    @Volatile private var activeVehicleProfile: VehicleProfile = VehicleProfile.FOUR_WHEELER
 
     companion object {
         private const val JOLT_COOLDOWN_MS = 4500L
@@ -188,6 +190,10 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
         sensorManager.unregisterListener(this)
         csvDataLogger.stopLoggingSession()
         mlRoadClassifier.close()
+    }
+
+    fun setVehicleProfile(profile: VehicleProfile) {
+        activeVehicleProfile = profile
     }
 
     fun updateVehicleContext(lat: Double, lon: Double, speedKmh: Float) {
@@ -290,7 +296,8 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
                     verticalAccelMps2 = verticalAccelMps2,
                     horizontalAccelMps2 = horizMagnitudeMps2,
                     yawRateDegPerSec = recentTrueYawDegPerSec,
-                    speedKmh = currentSpeedKmh
+                    speedKmh = currentSpeedKmh,
+                    vehicleProfile = activeVehicleProfile
                 ) ?: return
 
                 if (prediction.predictedClass.isSurfaceAnomaly &&

@@ -10,6 +10,7 @@ import com.quantamspark.hearway.core.navigation.PlaceSearchResult
 import com.quantamspark.hearway.core.navigation.RouteCongestionLevel
 import com.quantamspark.hearway.core.navigation.TrafficRouteSegment
 import com.quantamspark.hearway.core.network.V2vBeaconDto
+import com.quantamspark.hearway.core.security.VehicleProfile
 import com.quantamspark.hearway.core.sensors.WeatherCorridorRisk
 import com.quantamspark.hearway.ui.EvaluatedHazardUiModel
 import com.quantamspark.hearway.ui.HearWayMapLayerMode
@@ -146,6 +147,7 @@ data class HearWayUiState(
     val v2vVehicleVisibilityEnabled: Boolean = false,
     val isVehicleVisibilityOn: Boolean = false,
     val cameraDmsEnabled: Boolean = false,
+    val vehicleProfile: VehicleProfile = VehicleProfile.FOUR_WHEELER,
     val nearbyPeerVehicles: List<NearbyPeerVehicleUiModel> = emptyList(),
     val nearbyV2vVehicles: List<V2vBeaconDto> = emptyList(),
 

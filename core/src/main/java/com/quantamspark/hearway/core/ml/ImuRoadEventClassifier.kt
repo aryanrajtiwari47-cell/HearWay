@@ -1,6 +1,7 @@
 package com.quantamspark.hearway.core.ml
 
 import android.content.Context
+import com.quantamspark.hearway.core.security.VehicleProfile
 import org.tensorflow.lite.Interpreter
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -80,7 +81,8 @@ class ImuRoadEventClassifier(context: Context) {
         verticalAccelMps2: Float,
         horizontalAccelMps2: Float,
         yawRateDegPerSec: Float,
-        speedKmh: Float
+        speedKmh: Float,
+        vehicleProfile: VehicleProfile = VehicleProfile.FOUR_WHEELER
     ): ImuClassificationPrediction? {
         val slot = ringBuffer[writeCursor]
         slot[0] = verticalAccelMps2
@@ -143,7 +145,7 @@ class ImuRoadEventClassifier(context: Context) {
             }
         }
 
-        return classifyWindowWithPhysicsFallback(orderedWindow)
+        return classifyWindowWithPhysicsFallback(orderedWindow, vehicleProfile)
     }
 
     fun close() {
@@ -172,11 +174,15 @@ class ImuRoadEventClassifier(context: Context) {
          * proportional heuristic scores rather than hardcoded fake probabilities.
          */
         fun classifyWindowWithPhysicsFallback(
-            window: Array<FloatArray>
+            window: Array<FloatArray>,
+            vehicleProfile: VehicleProfile = VehicleProfile.FOUR_WHEELER
         ): ImuClassificationPrediction {
             if (window.isEmpty()) {
                 return ImuClassificationPrediction(ImuRoadEventClass.NORMAL, 0.0f, 1.0f, false)
             }
+
+            val yawThreshold = if (vehicleProfile == VehicleProfile.TWO_WHEELER) 42.0f else 28.0f
+            val minPotholePeakG = if (vehicleProfile == VehicleProfile.TWO_WHEELER) 1.68f else 1.80f
 
             var maxVertAccel = 0f
             var highVertSampleCount = 0
@@ -195,13 +201,13 @@ class ImuRoadEventClassifier(context: Context) {
 
                 val absV = abs(vAcc)
                 if (absV > maxVertAccel) maxVertAccel = absV
-                if (absV >= 7.8f) highVertSampleCount++
+                if (absV >= 6.8f) highVertSampleCount++
                 if (hAcc > maxHorizAccel) maxHorizAccel = hAcc
                 if (hAcc >= 4.8f && abs(yaw) < 12f) sustainedBrakeSamples++
                 sumSqVert += vAcc * vAcc
                 avgSpeedKmh += spd
 
-                if (abs(yaw) >= 28.0f) {
+                if (abs(yaw) >= yawThreshold) {
                     val sign = if (yaw > 0f) 1 else -1
                     if (prevYawSign != 0 && sign != prevYawSign) {
                         yawSignFlips++
@@ -231,7 +237,7 @@ class ImuRoadEventClassifier(context: Context) {
             }
 
             // 3. Pothole vs Speed Breaker when vehicle is not turning sharply
-            if (peakG >= 1.80f && prevYawSign == 0) {
+            if (peakG >= minPotholePeakG && (prevYawSign == 0 || vehicleProfile == VehicleProfile.TWO_WHEELER)) {
                 val proportionalScore = ((peakG - 1.5f) / 1.5f).coerceIn(0.55f, 0.90f)
                 return when {
                     highVertSampleCount >= 13 || peakG >= 2.25f -> ImuClassificationPrediction(
@@ -240,7 +246,7 @@ class ImuRoadEventClassifier(context: Context) {
                         peakVerticalGForce = peakG,
                         usedTfliteModel = false
                     )
-                    highVertSampleCount in 2..12 -> ImuClassificationPrediction(
+                    highVertSampleCount in 2..12 || (vehicleProfile == VehicleProfile.TWO_WHEELER && peakG >= minPotholePeakG) -> ImuClassificationPrediction(
                         predictedClass = ImuRoadEventClass.POTHOLE,
                         confidence = proportionalScore,
                         peakVerticalGForce = peakG,

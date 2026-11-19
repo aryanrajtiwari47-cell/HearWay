@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -129,6 +130,18 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (::viewModel.isInitialized &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_HEADSETHOOK) &&
+            viewModel.uiState.value.vehicleProfile == com.quantamspark.hearway.core.security.VehicleProfile.TWO_WHEELER &&
+            viewModel.uiState.value.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT
+        ) {
+            viewModel.handleHardwareConfirmOrReportTrigger()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onDestroy() {
@@ -329,6 +342,14 @@ fun HearWayGoogleMapsRoot(
                             Toast.LENGTH_SHORT
                         ).show()
                     },
+                    onSelectVehicleProfile = { profile ->
+                        viewModel.setVehicleProfile(profile)
+                        Toast.makeText(
+                            context,
+                            "Profile: ${profile.label}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
                     onToggleCameraDms = { viewModel.toggleCameraDms(it) },
                     onToggleAudio = { viewModel.toggleAudioAlerts(it) },
                     onToggleOffline = { viewModel.toggleOfflineMode(it) },
@@ -386,6 +407,7 @@ fun HearWayGoogleMapsRoot(
                     hazard = criticalHazard,
                     priorityLabel = uiState.activeAudioPriorityTier.label,
                     isListeningForVoice = uiState.voiceListenStatus.isListening,
+                    isRiderMode = uiState.vehicleProfile == com.quantamspark.hearway.core.security.VehicleProfile.TWO_WHEELER,
                     onConfirmPlusOne = {
                         viewModel.confirmHazardPlusOne(criticalHazard.entity.hazardId)
                         Toast.makeText(context, "+1 Confirmed!", Toast.LENGTH_SHORT).show()

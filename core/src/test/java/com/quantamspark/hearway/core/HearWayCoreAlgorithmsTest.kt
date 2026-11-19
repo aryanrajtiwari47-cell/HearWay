@@ -7,6 +7,7 @@ import com.quantamspark.hearway.core.location.HaversineEngine
 import com.quantamspark.hearway.core.location.SpeedGeofenceEngine
 import com.quantamspark.hearway.core.ml.ImuRoadEventClass
 import com.quantamspark.hearway.core.ml.ImuRoadEventClassifier
+import com.quantamspark.hearway.core.security.VehicleProfile
 import com.quantamspark.hearway.core.sensors.ClassifiedVehicleBehavior
 import com.quantamspark.hearway.core.sensors.DrivingBehaviorAnalyzer
 import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
@@ -333,5 +334,34 @@ class HearWayCoreAlgorithmsTest {
         val swervePred = ImuRoadEventClassifier.classifyWindowWithPhysicsFallback(swerveWindow)
         assertEquals(ImuRoadEventClass.ABNORMAL_SWERVING, swervePred.predictedClass)
         assertTrue("Abnormal swerving must be classified as V2V kinematic event", swervePred.predictedClass.isV2vKinematicEvent)
+    }
+
+    @Test
+    fun `two wheeler rider mode tolerates moderate corner lean and detects 1_70g potholes`() {
+        // Moderate S-curve lean (35 deg/s) should not trigger ABNORMAL_SWERVING in 2-wheeler Rider Mode
+        val leanWindow = Array(100) { i ->
+            val yaw = when (i) {
+                in 20..30 -> 35.0f
+                in 35..45 -> -35.0f
+                else -> 0.0f
+            }
+            floatArrayOf(0.2f, 0.0f, yaw, 55.0f)
+        }
+        val leanPred = ImuRoadEventClassifier.classifyWindowWithPhysicsFallback(
+            leanWindow,
+            VehicleProfile.TWO_WHEELER
+        )
+        assertEquals(ImuRoadEventClass.NORMAL, leanPred.predictedClass)
+
+        // 1.70g pothole (6.9 m/s^2 vertical spike) should be caught in Rider Mode
+        val riderPotholeWindow = Array(100) { i ->
+            val vAcc = if (i in 45..48) 6.9f else 0.3f
+            floatArrayOf(vAcc, 0.0f, 0.0f, 50.0f)
+        }
+        val potholePred = ImuRoadEventClassifier.classifyWindowWithPhysicsFallback(
+            riderPotholeWindow,
+            VehicleProfile.TWO_WHEELER
+        )
+        assertEquals(ImuRoadEventClass.POTHOLE, potholePred.predictedClass)
     }
 }

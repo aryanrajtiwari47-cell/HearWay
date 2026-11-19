@@ -118,7 +118,7 @@ class CorridorCacheRepository(
             ghostBrakeCount = mergedGhostBrakes,
             isVerified = verifiedByConsensus,
             isDeveloperPersonalPreference = isDeveloperPersonalPreference,
-            isSyncedToCloud = networkMonitor.isCurrentlyConnected(),
+            isSyncedToCloud = false,
             updatedAt = now
         )
         hazardDao.upsertSingleHazard(entity)
@@ -136,8 +136,9 @@ class CorridorCacheRepository(
                         voterHash = securityManager.anonymousDeviceHash
                     )
                 )
+                hazardDao.markHazardSyncedToCloud(hazardId)
             } catch (_: Exception) {
-                // Queued in local SQLite
+                // Remains isSyncedToCloud = false so OfflineOutboxSyncWorker retries it
             }
         }
     }
@@ -173,11 +174,11 @@ class CorridorCacheRepository(
                     speedKmh.toInt()
                 ),
                 confirmationsCount = 1,
-                imuJoltCount = 2,
+                imuJoltCount = 1,
                 ghostBrakeCount = 0,
-                isVerified = true,
+                isVerified = false,
                 isDeveloperPersonalPreference = false,
-                isSyncedToCloud = networkMonitor.isCurrentlyConnected(),
+                isSyncedToCloud = false,
                 updatedAt = now
             )
             hazardDao.upsertSingleHazard(newEntity)
@@ -195,8 +196,9 @@ class CorridorCacheRepository(
                         inferredType = inferredHazardType
                     )
                 )
+                hazardDao.markHazardSyncedToCloud(hazardId)
             } catch (_: Exception) {
-                // Local SQLite already updated
+                // Remains isSyncedToCloud = false so OfflineOutboxSyncWorker retries it
             }
         }
     }

@@ -14,6 +14,11 @@ enum class HearWayOperationalMode {
     DEVELOPER_PERSONAL_PREFERENCE
 }
 
+enum class VehicleProfile(val label: String) {
+    FOUR_WHEELER("4-Wheeler (Car)"),
+    TWO_WHEELER("2-Wheeler (Rider)")
+}
+
 class SecurityAndModeManager(context: Context) {
 
     private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences(
@@ -38,6 +43,16 @@ class SecurityAndModeManager(context: Context) {
         prefs.getBoolean("camera_dms_enabled", false)
     )
     val cameraDmsEnabled: StateFlow<Boolean> = _cameraDmsEnabled.asStateFlow()
+
+    // Vehicle profile defaults to FOUR_WHEELER; TWO_WHEELER enables Rider Mode
+    private val _vehicleProfile = MutableStateFlow(loadSavedVehicleProfile())
+    val vehicleProfile: StateFlow<VehicleProfile> = _vehicleProfile.asStateFlow()
+
+    // Persisted audio alerts toggle so background foreground service respects mute state
+    private val _audioAlertsEnabled = MutableStateFlow(
+        prefs.getBoolean("audio_alerts_enabled", true)
+    )
+    val audioAlertsEnabled: StateFlow<Boolean> = _audioAlertsEnabled.asStateFlow()
 
     private val _hasAcceptedPrivacyConsent = MutableStateFlow(
         prefs.getBoolean("has_accepted_privacy_consent", false)
@@ -83,6 +98,25 @@ class SecurityAndModeManager(context: Context) {
     fun setCameraDmsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("camera_dms_enabled", enabled).apply()
         _cameraDmsEnabled.value = enabled
+    }
+
+    private fun loadSavedVehicleProfile(): VehicleProfile {
+        val raw = prefs.getString("vehicle_profile", VehicleProfile.FOUR_WHEELER.name)
+        return try {
+            VehicleProfile.valueOf(raw ?: VehicleProfile.FOUR_WHEELER.name)
+        } catch (_: Exception) {
+            VehicleProfile.FOUR_WHEELER
+        }
+    }
+
+    fun setVehicleProfile(profile: VehicleProfile) {
+        prefs.edit().putString("vehicle_profile", profile.name).apply()
+        _vehicleProfile.value = profile
+    }
+
+    fun setAudioAlertsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("audio_alerts_enabled", enabled).apply()
+        _audioAlertsEnabled.value = enabled
     }
 
     fun acceptPrivacyAndTelemetryConsent() {

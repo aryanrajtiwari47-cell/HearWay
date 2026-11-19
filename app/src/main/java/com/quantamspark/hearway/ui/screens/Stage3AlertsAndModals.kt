@@ -40,6 +40,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -58,6 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.quantamspark.hearway.BuildConfig
+import com.quantamspark.hearway.core.security.VehicleProfile
 import com.quantamspark.hearway.ui.AnomalyThreatTier
 import com.quantamspark.hearway.ui.EvaluatedHazardUiModel
 import com.quantamspark.hearway.ui.theme.HearWayPalette
@@ -70,6 +73,7 @@ fun Stage3ZeroGlareCriticalAlertSheet(
     hazard: EvaluatedHazardUiModel,
     priorityLabel: String,
     isListeningForVoice: Boolean,
+    isRiderMode: Boolean = false,
     onConfirmPlusOne: () -> Unit,
     onVoiceConfirm: () -> Unit,
     onDismiss: () -> Unit
@@ -172,6 +176,7 @@ fun Stage3ZeroGlareCriticalAlertSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            val buttonHeight = if (isRiderMode) 76.dp else 52.dp
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -180,7 +185,7 @@ fun Stage3ZeroGlareCriticalAlertSheet(
                     onClick = onConfirmPlusOne,
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp),
+                        .height(buttonHeight),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = HearWayPalette.ThreatRed)
                 ) {
@@ -193,7 +198,7 @@ fun Stage3ZeroGlareCriticalAlertSheet(
                     onClick = onDismiss,
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp),
+                        .height(buttonHeight),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                 ) {
@@ -391,6 +396,7 @@ fun CleanSettingsScreen(
     onToggleOffline: (Boolean) -> Unit,
     onToggleV2vVisibility: (Boolean) -> Unit = {},
     onToggleCameraDms: (Boolean) -> Unit = {},
+    onSelectVehicleProfile: (VehicleProfile) -> Unit = {},
     onToggleCsvRecording: () -> Unit = {},
     onTagMlEvent: (String) -> Unit = {},
     onClearAllPins: () -> Unit,
@@ -426,6 +432,74 @@ fun CleanSettingsScreen(
                 fontWeight = FontWeight.ExtraBold,
                 color = HearWayPalette.TextPrimary
             )
+        }
+
+        // Section 0: Vehicle Cockpit Profile (Car vs 2-Wheeler Rider)
+        Text(
+            text = "VEHICLE & COCKPIT PROFILE",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF64748B),
+            letterSpacing = 1.sp,
+            modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 6.dp)
+        )
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "Select Vehicle Dynamics Mode",
+                    fontWeight = FontWeight.Bold,
+                    color = HearWayPalette.TextPrimary
+                )
+                Text(
+                    text = "2-Wheeler Rider Mode suspends camera DMS (helmet compatible), tunes 50 Hz IMU cornering lean (up to 42°/s), lowers pothole trigger to 1.70g, routes chimes through Bluetooth helmet intercoms, and enables physical Volume Up button voting.",
+                    fontSize = 12.sp,
+                    color = HearWayPalette.TextSecondary,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    VehicleProfile.values().forEach { profile ->
+                        val isSelected = uiState.vehicleProfile == profile
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSelected) HearWayPalette.BrandBlueLight else Color(0xFFF8FAFC),
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) HearWayPalette.BrandBlue else Color(0xFFE2E8F0)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onSelectVehicleProfile(profile) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = { onSelectVehicleProfile(profile) },
+                                    colors = RadioButtonDefaults.colors(selectedColor = HearWayPalette.BrandBlue)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = profile.label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) HearWayPalette.BrandBlue else HearWayPalette.TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Section 1: Audio & Voice Alerts
