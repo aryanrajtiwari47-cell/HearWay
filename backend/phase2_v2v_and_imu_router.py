@@ -55,14 +55,48 @@ def verify_api_key(
 
 def compute_server_bound_identity(request: Request, client_token: str) -> str:
     """
-    Prevents Sybil vote/ping spoofing by binding the client token with the caller's network IP
-    using a server-side HMAC secret so clients cannot simply generate random UUIDs to fake consensus.
+    Computes a server-side HMAC voter/device key.
+    For persistent app tokens (TOK-...), hashes the token alone so Indian 4G/5G CGNAT
+    IP handoffs mid-drive do not break 1-vote-per-device deduplication. Falls back to
+    binding client IP when the caller is anonymous.
     """
     secret = os.environ.get("HEARWAY_VOTER_HMAC_SECRET", get_required_api_key()).encode("utf-8")
-    client_ip = request.client.host if request.client else "0.0.0.0"
     sanitized_token = client_token.strip()[:64]
-    raw = f"{client_ip}:{sanitized_token}".encode("utf-8")
+    if sanitized_token and not sanitized_token.startswith("anon_"):
+        raw = f"tok:{sanitized_token}".encode("utf-8")
+    else:
+        client_ip = request.client.host if request.client else "0.0.0.0"
+        raw = f"ip:{client_ip}:{sanitized_token}".encode("utf-8")
     return hmac.new(secret, raw, hashlib.sha256).hexdigest()[:24]
+
+
+def find_nearby_cluster_hazard_id(
+    cur: sqlite3.Cursor,
+    lat: float,
+    lon: float,
+    radius_meters: float = 20.0,
+) -> Optional[str]:
+    """Finds the closest existing hazard within radius_meters to prevent grid-boundary duplicates."""
+    lat_delta = radius_meters / 111_320.0
+    cos_lat = max(0.01, math.cos(math.radians(lat)))
+    lon_delta = radius_meters / (111_320.0 * cos_lat)
+    cur.execute(
+        """
+        SELECT hazard_id, latitude, longitude
+        FROM hazards
+        WHERE latitude BETWEEN ? AND ?
+          AND longitude BETWEEN ? AND ?
+        """,
+        (lat - lat_delta, lat + lat_delta, lon - lon_delta, lon + lon_delta),
+    )
+    closest_id: Optional[str] = None
+    closest_dist = radius_meters + 1.0
+    for row in cur.fetchall():
+        dist = _haversine_meters(lat, lon, row["latitude"], row["longitude"])
+        if dist <= radius_meters and dist < closest_dist:
+            closest_dist = dist
+            closest_id = row["hazard_id"]
+    return closest_id
 
 
 class V2vBeaconPublishRequest(BaseModel):
@@ -139,6 +173,7 @@ def publish_v2v_beacon(payload: V2vBeaconPublishRequest):
         ACTIVE_V2V_BEACONS.pop(v_id, None)
         return {"status": "visibility_off_removed", "ttl_seconds": 0}
 
+    behavior_upper = payload.behavior_type.upper()
     ACTIVE_V2V_BEACONS[v_id] = {
         "beacon_id": f"V2V-{uuid.uuid4().hex[:8].upper()}",
         "vehicle_hash": v_id,
@@ -146,7 +181,9 @@ def publish_v2v_beacon(payload: V2vBeaconPublishRequest):
         "longitude": payload.longitude,
         "bearing_degrees": payload.bearing_degrees,
         "speed_kmh": payload.speed_kmh,
-        "behavior_type": payload.behavior_type.upper(),
+        "behavior_type": behavior_upper,
+        "braking": behavior_upper == "HARD_BRAKE",
+        "bsm_schema": "AIS-230-D2",
         "updated_at": time.time(),
     }
     return {"status": "broadcasted", "ttl_seconds": V2V_TTL_SECONDS}
@@ -218,7 +255,6 @@ def ingest_silent_imu_jolt(ping: SilentImuPingRequest, request: Request):
     Enforces 1 IMU ping per unique device per hazard. Requires >= 3 distinct devices
     (either IMU pings or confirmations) before marking a hazard as verified.
     """
-    hazard_id = _spatial_hash(ping.latitude, ping.longitude)
     raw_token = ping.device_token or ping.device_hash or "anon_device"
     device_key = compute_server_bound_identity(request, raw_token)
     now_ms = int(time.time() * 1000)
@@ -227,6 +263,10 @@ def ingest_silent_imu_jolt(ping: SilentImuPingRequest, request: Request):
     with sqlite3.connect(DB_PATH, timeout=10.0) as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
+        hazard_id = (
+            find_nearby_cluster_hazard_id(cur, ping.latitude, ping.longitude, radius_meters=20.0)
+            or _spatial_hash(ping.latitude, ping.longitude)
+        )
 
         cur.execute(
             "INSERT OR IGNORE INTO hazard_imu_pings (hazard_id, device_key, pinged_at) VALUES (?, ?, ?)",

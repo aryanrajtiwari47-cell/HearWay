@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import hashlib
 import math
 import os
@@ -9,30 +10,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from phase2_v2v_and_imu_router import (
+    ACTIVE_V2V_BEACONS,
     compute_server_bound_identity,
+    find_nearby_cluster_hazard_id,
     get_required_api_key,
     phase2_router,
     verify_api_key,
 )
 
 DB_PATH = os.environ.get("HEARWAY_DB_PATH", "hearway_server.db")
-ALLOWED_ORIGINS = os.environ.get("HEARWAY_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:8000").split(",")
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.environ.get("HEARWAY_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:8000").split(",")
+    if o.strip()
+]
 STALE_HAZARD_TTL_MS = 7 * 24 * 60 * 60 * 1000  # 7 days
-
-app = FastAPI(
-    title="HearWay Highway Safety & V2V Telemetry Backend",
-    version="2.2.0",
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=ALLOWED_ORIGINS,
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE"],
-    allow_headers=["Content-Type", "X-HearWay-Key", "X-Device-Token", "X-Device-Hash"],
-)
-
-app.include_router(phase2_router)
 
 
 def init_db() -> None:
@@ -84,11 +76,41 @@ def init_db() -> None:
         conn.commit()
 
 
-@app.on_event("startup")
-def on_startup() -> None:
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
     # Fail closed immediately if HEARWAY_API_KEY is unset or insecure
     get_required_api_key()
     init_db()
+    yield
+
+
+app = FastAPI(
+    title="HearWay Highway Safety & V2V Telemetry Backend",
+    version="2.3.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type", "X-HearWay-Key", "X-Device-Token", "X-Device-Hash"],
+)
+
+app.include_router(phase2_router)
+
+
+@app.get("/health")
+def health_check():
+    with sqlite3.connect(DB_PATH, timeout=5.0) as conn:
+        total_hazards = int(conn.execute("SELECT COUNT(*) FROM hazards").fetchone()[0])
+    return {
+        "status": "ok",
+        "version": "2.3.0",
+        "total_hazards": total_hazards,
+        "active_v2v_beacons": len(ACTIVE_V2V_BEACONS),
+    }
 
 
 class ReportHazardPayload(BaseModel):
@@ -133,6 +155,7 @@ def sync_route_corridor(
     lat: float = Query(..., ge=-90.0, le=90.0),
     lon: float = Query(..., ge=-180.0, le=180.0),
     radius_meters: float = Query(default=15000.0, ge=100.0, le=50000.0),
+    updated_after: Optional[int] = Query(default=None, ge=0),
 ):
     global _last_prune_ms
     now_ms = int(time.time() * 1000)
@@ -151,15 +174,27 @@ def sync_route_corridor(
             conn.commit()
             _last_prune_ms = now_ms
 
-        cur.execute(
-            """
-            SELECT * FROM hazards
-            WHERE latitude BETWEEN ? AND ?
-              AND longitude BETWEEN ? AND ?
-              AND (is_verified = 1 OR updated_at >= ?)
-            """,
-            (lat - lat_delta, lat + lat_delta, lon - lon_delta, lon + lon_delta, cutoff_ms),
-        )
+        if updated_after is not None:
+            cur.execute(
+                """
+                SELECT * FROM hazards
+                WHERE latitude BETWEEN ? AND ?
+                  AND longitude BETWEEN ? AND ?
+                  AND updated_at > ?
+                  AND (is_verified = 1 OR updated_at >= ?)
+                """,
+                (lat - lat_delta, lat + lat_delta, lon - lon_delta, lon + lon_delta, updated_after, cutoff_ms),
+            )
+        else:
+            cur.execute(
+                """
+                SELECT * FROM hazards
+                WHERE latitude BETWEEN ? AND ?
+                  AND longitude BETWEEN ? AND ?
+                  AND (is_verified = 1 OR updated_at >= ?)
+                """,
+                (lat - lat_delta, lat + lat_delta, lon - lon_delta, lon + lon_delta, cutoff_ms),
+            )
         rows = cur.fetchall()
 
     results = []
@@ -181,12 +216,11 @@ def sync_route_corridor(
                     "updatedAt": r["updated_at"],
                 }
             )
-    return {"count": len(results), "hazards": results}
+    return {"count": len(results), "serverTimeMs": now_ms, "hazards": results}
 
 
 @app.post("/api/v1/report-hazard", dependencies=[Depends(verify_api_key)])
 def report_hazard(payload: ReportHazardPayload, request: Request):
-    hazard_id = compute_spatial_hash(payload.latitude, payload.longitude)
     raw_token = payload.device_token or payload.voter_hash or "anon_reporter"
     voter_key = compute_server_bound_identity(request, raw_token)
     now_ms = int(time.time() * 1000)
@@ -194,6 +228,11 @@ def report_hazard(payload: ReportHazardPayload, request: Request):
     with sqlite3.connect(DB_PATH, timeout=10.0) as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
+        # Cluster into an existing hazard within 20m to prevent grid-boundary duplicates
+        hazard_id = (
+            find_nearby_cluster_hazard_id(cur, payload.latitude, payload.longitude, radius_meters=20.0)
+            or compute_spatial_hash(payload.latitude, payload.longitude)
+        )
         cur.execute("SELECT confirmations_count FROM hazards WHERE hazard_id = ?", (hazard_id,))
         existing = cur.fetchone()
 
