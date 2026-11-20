@@ -14,6 +14,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -83,6 +84,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import com.quantamspark.hearway.R
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -271,12 +274,20 @@ fun Stage1DestinationAndPreCacheOverlay(
                                 .background(if (isNight) Color(0xFF1E293B) else HearWayPalette.BrandBlueLight),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (uiState.isFreeRideMode) Icons.Default.Explore else Icons.Default.Directions,
-                                contentDescription = null,
-                                tint = if (isNight) Color(0xFF38BDF8) else HearWayPalette.BrandBlue,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            if (uiState.isFreeRideMode) {
+                                Icon(
+                                    imageVector = Icons.Default.Explore,
+                                    contentDescription = "Free Cruise",
+                                    tint = if (isNight) Color(0xFF38BDF8) else HearWayPalette.BrandBlue,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            } else {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_hearway_logo),
+                                    contentDescription = "HearWay Shield Logo",
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.width(12.dp))

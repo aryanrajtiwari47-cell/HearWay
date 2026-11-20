@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,6 +62,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import com.quantamspark.hearway.R
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -161,12 +164,20 @@ fun Stage2ActiveHighwayCockpitOverlay(
                                 .background(Color.White.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (uiState.isFreeRideMode) Icons.Default.Explore else Icons.Default.Navigation,
-                                contentDescription = null,
-                                tint = Color(0xFFE2E8F0),
-                                modifier = Modifier.size(22.dp)
-                            )
+                            if (uiState.isFreeRideMode) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_hearway_logo),
+                                    contentDescription = "HearWay Shield Logo",
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Navigation,
+                                    contentDescription = null,
+                                    tint = Color(0xFFE2E8F0),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
