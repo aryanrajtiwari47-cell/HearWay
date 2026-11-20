@@ -43,9 +43,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AltRoute
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.AltRoute
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -522,7 +522,7 @@ fun Stage0OnboardingScreen(
                         if (!isLastPage) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Icon(
-                                imageVector = Icons.Default.ArrowForward,
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp)
@@ -1445,7 +1445,7 @@ private fun Slide4V2vSafetyMesh() {
                         color = if (isEmergencyBrakeActive) Color(0xFFDC2626) else HearWayPalette.BrandBlue
                     )
                     Icon(
-                        imageVector = Icons.Default.ArrowBack,
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = null,
                         tint = if (isEmergencyBrakeActive) Color(0xFFDC2626) else HearWayPalette.BrandBlue,
                         modifier = Modifier.size(22.dp)
@@ -1953,7 +1953,7 @@ private fun Slide8NavigationVsFreeCruise() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Default.AltRoute,
+                            imageVector = Icons.AutoMirrored.Filled.AltRoute,
                             contentDescription = null,
                             tint = if (!isFreeCruiseSelected) HearWayPalette.BrandBlue else HearWayPalette.TextSecondary,
                             modifier = Modifier.size(15.dp)
