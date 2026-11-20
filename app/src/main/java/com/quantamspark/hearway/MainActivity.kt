@@ -334,6 +334,26 @@ fun HearWayGoogleMapsRoot(
                     onToggleCsvRecording = {
                         val msg = viewModel.toggleCsvDriveRecording()
                         Toast.makeText(context, "ML Logger: $msg", Toast.LENGTH_SHORT).show()
+                    },
+                    onSimulateHardBrakeV2v = {
+                        viewModel.simulateDtiHardBrakeV2v()
+                        Toast.makeText(context, "DTI Demo: V2V Hard-Brake Ahead (45m)", Toast.LENGTH_SHORT).show()
+                    },
+                    onSimulateTollPlaza = {
+                        viewModel.simulateDtiUpcomingToll()
+                        Toast.makeText(context, "DTI Demo: Toll Plaza 800m Ahead", Toast.LENGTH_SHORT).show()
+                    },
+                    onSimulateTrafficJam = {
+                        viewModel.simulateDtiTrafficJam()
+                        Toast.makeText(context, "DTI Demo: Heavy Traffic Jam 1.2km Ahead", Toast.LENGTH_SHORT).show()
+                    },
+                    onSimulateDenseFog = {
+                        viewModel.simulateDtiDenseFog()
+                        Toast.makeText(context, "DTI Demo: Dense Fog Visibility Toggled", Toast.LENGTH_SHORT).show()
+                    },
+                    onClearDemoScenarios = {
+                        viewModel.clearDtiDemoScenarios()
+                        Toast.makeText(context, "DTI Demo Scenarios Reset", Toast.LENGTH_SHORT).show()
                     }
                 )
             }

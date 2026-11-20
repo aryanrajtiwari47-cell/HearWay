@@ -447,6 +447,35 @@ fun Stage1DestinationAndPreCacheOverlay(
                         )
                     }
                 }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isNight) Color(0xFF1E1B4B) else Color(0xFFEEF2FF),
+                    border = BorderStroke(1.dp, if (isNight) Color(0xFF6366F1) else Color(0xFFA5B4FC)),
+                    shadowElevation = 1.dp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onOpenDemoLab() }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Science,
+                            contentDescription = null,
+                            tint = if (isNight) Color(0xFFA5B4FC) else Color(0xFF4F46E5),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "DTI Demo",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isNight) Color(0xFFC7D2FE) else Color(0xFF4338CA)
+                        )
+                    }
+                }
             }
         }
 
@@ -930,7 +959,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
-                                    text = "Demo Lab",
+                                    text = "DTI Demo",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1

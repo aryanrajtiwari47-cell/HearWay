@@ -18,10 +18,14 @@ import com.quantamspark.hearway.core.location.SpeedGeofenceEngine
 import com.quantamspark.hearway.core.navigation.HearWayRoutingAndSearchEngine
 import com.quantamspark.hearway.core.navigation.HighwayCorridorAdvisoryEngine
 import com.quantamspark.hearway.core.navigation.PlaceSearchResult
+import com.quantamspark.hearway.core.navigation.RouteCongestionLevel
+import com.quantamspark.hearway.core.navigation.TrafficJamAheadAlert
+import com.quantamspark.hearway.core.navigation.UpcomingTollAlert
 import com.quantamspark.hearway.core.network.OfflineOutboxSyncWorker
 import com.quantamspark.hearway.core.security.SecurityAndModeManager
 import com.quantamspark.hearway.core.security.VehicleProfile
 import com.quantamspark.hearway.core.sensors.KinematicAnomalyType
+import com.quantamspark.hearway.core.sensors.WeatherCorridorRisk
 import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
 import com.quantamspark.hearway.ui.AnomalyThreatTier
 import com.quantamspark.hearway.ui.HearWayMapLayerMode
@@ -922,6 +926,130 @@ class HearWayViewModel(
 
     fun triggerSimulatedImuJolt() {
         zeroTouchEngine.simulateHardwareSuspensionJolt()
+    }
+
+    fun simulateDtiHardBrakeV2v() {
+        val state = _uiState.value
+        val simPeer = NearbyPeerVehicleUiModel(
+            vehicleHash = "DTI_SIM_LEAD_CAR",
+            latitude = state.carLat + 0.0004,
+            longitude = state.carLon - 0.0002,
+            bearingDegrees = state.bearingDegrees,
+            speedKmh = 58,
+            distanceMeters = 45,
+            behaviorType = "HARD_BRAKE",
+            relativePosition = "AHEAD"
+        )
+        _uiState.update {
+            it.copy(
+                nearbyPeerVehicles = listOf(simPeer),
+                activeV2vAdvisory = V2vBehaviorType.HARD_BRAKE_AHEAD
+            )
+        }
+        if (state.audioAlertsEnabled) {
+            voiceAlertManager.arbitrateAndSpeak(
+                utteranceKey = "DTI_HARD_BRAKE_${System.currentTimeMillis()}",
+                spokenText = "Emergency hard braking ahead, 45 meters. Prepare to stop.",
+                priority = AudioPriorityTier.P1_IMMEDIATE_OVERRIDE
+            )
+        }
+    }
+
+    fun simulateDtiUpcomingToll() {
+        val state = _uiState.value
+        val toll = HighwayCorridorAdvisoryEngine.OFFLINE_INDIAN_TOLL_PLAZAS.first()
+        val isTwoWheeler = state.vehicleProfile == VehicleProfile.TWO_WHEELER
+        val feeText = if (isTwoWheeler) {
+            "2-Wheeler Exempt • Use side lane"
+        } else {
+            "Est. ₹${toll.estimatedCarFeeInr} • Keep FASTag ready"
+        }
+        val spoken = if (isTwoWheeler) {
+            "Toll plaza ahead in 800 meters. ${toll.name}. Keep to the two wheeler lane."
+        } else {
+            "Toll plaza ahead in 800 meters. ${toll.name}, estimated ${toll.estimatedCarFeeInr} rupees. Keep FASTag ready."
+        }
+        val alert = UpcomingTollAlert(
+            toll = toll,
+            distanceMeters = 800.0,
+            bannerTitle = "TOLL PLAZA • 800 m",
+            bannerSubtitle = "${toll.name} • $feeText",
+            spokenAlert = spoken
+        )
+        _uiState.update { it.copy(upcomingTollAlert = alert) }
+        if (state.audioAlertsEnabled) {
+            voiceAlertManager.arbitrateAndSpeak(
+                utteranceKey = "DTI_TOLL_${System.currentTimeMillis()}",
+                spokenText = spoken,
+                priority = AudioPriorityTier.P3_V2V_AND_ADVISORY
+            )
+        }
+    }
+
+    fun simulateDtiTrafficJam() {
+        val state = _uiState.value
+        val spoken = "Heavy traffic jam 1.2 kilometers ahead. Expect 8 minutes delay, prepare to slow down."
+        val jam = TrafficJamAheadAlert(
+            jamId = "DTI_SIM_JAM",
+            distanceMeters = 1200.0,
+            congestionLevel = RouteCongestionLevel.HEAVY_CONGESTION,
+            estimatedDelayMinutes = 8,
+            bannerTitle = "HEAVY TRAFFIC JAM • 1.2 km AHEAD",
+            bannerSubtitle = "${state.activeRoute.primaryHighwayCode} • +8 min delay expected",
+            spokenAlert = spoken
+        )
+        _uiState.update { it.copy(trafficJamAheadAlert = jam) }
+        if (state.audioAlertsEnabled) {
+            voiceAlertManager.arbitrateAndSpeak(
+                utteranceKey = "DTI_JAM_${System.currentTimeMillis()}",
+                spokenText = spoken,
+                priority = AudioPriorityTier.P3_V2V_AND_ADVISORY
+            )
+        }
+    }
+
+    fun simulateDtiDenseFog() {
+        val state = _uiState.value
+        val isCurrentlyFoggy = state.weatherRisk.isSevereVisibility
+        val nextWeather = if (isCurrentlyFoggy) {
+            WeatherCorridorRisk()
+        } else {
+            ZeroTouchAnomalyAndV2vEngine.evaluateWeatherAdvisory(
+                precipMm = 0.0,
+                weatherCode = 45,
+                visibilityMeters = 280,
+                windSpeedKmh = 18f
+            )
+        }
+        val baseRadius = SpeedGeofenceEngine.calculateDynamicRadiusMeters(state.speedKmh.coerceAtLeast(60f))
+        _uiState.update {
+            it.copy(
+                weatherRisk = nextWeather,
+                activeGeofenceMeters = baseRadius * nextWeather.radarMultiplier
+            )
+        }
+        if (state.audioAlertsEnabled && nextWeather.spokenAdvisory != null) {
+            voiceAlertManager.arbitrateAndSpeak(
+                utteranceKey = "DTI_FOG_${System.currentTimeMillis()}",
+                spokenText = nextWeather.spokenAdvisory!!,
+                priority = AudioPriorityTier.P2_CRITICAL_HAZARD
+            )
+        }
+    }
+
+    fun clearDtiDemoScenarios() {
+        val state = _uiState.value
+        val baseRadius = SpeedGeofenceEngine.calculateDynamicRadiusMeters(state.speedKmh)
+        _uiState.update {
+            it.copy(
+                nearbyPeerVehicles = emptyList(),
+                activeV2vAdvisory = V2vBehaviorType.NONE,
+                upcomingTollAlert = null,
+                trafficJamAheadAlert = null,
+                weatherRisk = WeatherCorridorRisk(),
+                activeGeofenceMeters = baseRadius
+            )
+        }
     }
 
     fun toggleLearnerBroadcastMode() {

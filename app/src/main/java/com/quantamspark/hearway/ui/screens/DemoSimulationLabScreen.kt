@@ -69,7 +69,12 @@ fun DemoSimulationLabScreen(
     onToggleLearnerMode: () -> Unit,
     onRestoreNh5Corridor: () -> Unit,
     onClearAllPins: () -> Unit,
-    onToggleCsvRecording: () -> Unit
+    onToggleCsvRecording: () -> Unit,
+    onSimulateHardBrakeV2v: () -> Unit = {},
+    onSimulateTollPlaza: () -> Unit = {},
+    onSimulateTrafficJam: () -> Unit = {},
+    onSimulateDenseFog: () -> Unit = {},
+    onClearDemoScenarios: () -> Unit = {}
 ) {
     val isNight = uiState.nightModeOledEnabled
     val screenBg = if (isNight) Color(0xFF050810) else Color(0xFFF8FAFC)
@@ -124,7 +129,7 @@ fun DemoSimulationLabScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Simulation & Demo Lab",
+                                    text = "DTI Demo Lab",
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = primaryText
@@ -211,6 +216,115 @@ fun DemoSimulationLabScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Open HUD", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // DTI Demo: 1-Tap Indoor Highway Scenario Triggers
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = androidx.compose.foundation.BorderStroke(1.dp, if (isNight) Color(0xFF4F46E5) else Color(0xFFC7D2FE)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "DTI Demo — Highway Scenarios",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = primaryText
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = subtleSurfaceBg,
+                            modifier = Modifier.clickable { onClearDemoScenarios() }
+                        ) {
+                            Text(
+                                text = "Reset",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = secondaryText,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Text(
+                        text = "Trigger live voice + HUD alerts indoors, then tap Open HUD to show them on the cockpit.",
+                        fontSize = 12.sp,
+                        color = secondaryText
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onSimulateHardBrakeV2v,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                        ) {
+                            Text("Hard-Brake V2V", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+
+                        Button(
+                            onClick = onSimulateTollPlaza,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = accentBlue)
+                        ) {
+                            Text("Toll Plaza 800m", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onSimulateTrafficJam,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706))
+                        ) {
+                            Text("Traffic Jam 1.2km", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+
+                        Button(
+                            onClick = onSimulateDenseFog,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (uiState.weatherRisk.isSevereVisibility) Color(0xFF047857) else Color(0xFF4F46E5)
+                            )
+                        ) {
+                            Text(
+                                text = if (uiState.weatherRisk.isSevereVisibility) "Clear Fog" else "Dense Fog +60%",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
