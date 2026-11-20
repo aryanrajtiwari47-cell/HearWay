@@ -12,15 +12,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,14 +51,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.core.content.ContextCompat
 import com.quantamspark.hearway.core.audio.HandsFreeVoiceTagEngine
 import com.quantamspark.hearway.core.audio.VoiceAlertManager
@@ -174,6 +192,7 @@ fun HearWayGoogleMapsRoot(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsState()
+    var showAnimatedSplash by rememberSaveable { mutableStateOf(true) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -501,13 +520,26 @@ fun HearWayGoogleMapsRoot(
 
         // First-Launch Driver Safety & On-Device Privacy Consent Overlay
         AnimatedVisibility(
-            visible = uiState.showPrivacyConsentModal,
-            enter = fadeIn(),
-            exit = fadeOut()
+            visible = uiState.showPrivacyConsentModal && !showAnimatedSplash,
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(180))
         ) {
             FirstLaunchSafetyAndPrivacyConsentOverlay(
                 isNightMode = uiState.nightModeOledEnabled,
                 onAccept = { viewModel.acceptPrivacyConsent() }
+            )
+        }
+
+        // Geometric Logo-Reveal Splash Loading Screen
+        AnimatedVisibility(
+            visible = showAnimatedSplash,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(340, easing = FastOutSlowInEasing)) +
+                scaleOut(targetScale = 1.04f, animationSpec = tween(340))
+        ) {
+            HearWayAnimatedSplashScreen(
+                isNightMode = uiState.nightModeOledEnabled,
+                onSplashFinished = { showAnimatedSplash = false }
             )
         }
     }
@@ -596,6 +628,236 @@ fun FirstLaunchSafetyAndPrivacyConsentOverlay(
                         fontWeight = FontWeight.Bold
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Geometric Logo-Reveal Splash Screen inspired by spline-driven branding motion:
+ * Traces HearWay's actual shield + S-curve highway geometry using PathMeasure,
+ * expands a subtle radar pulse ring, and transitions cleanly into the live app.
+ */
+@Composable
+fun HearWayAnimatedSplashScreen(
+    isNightMode: Boolean,
+    onSplashFinished: () -> Unit
+) {
+    val shieldTraceProgress = remember { Animatable(0f) }
+    val shieldFillAlpha = remember { Animatable(0f) }
+    val highwayTraceProgress = remember { Animatable(0f) }
+    val logoScale = remember { Animatable(0.86f) }
+    val radarPulseProgress = remember { Animatable(0f) }
+    val wordmarkAlpha = remember { Animatable(0f) }
+    val wordmarkOffsetY = remember { Animatable(18f) }
+
+    val smoothCurve = remember { CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f) }
+
+    LaunchedEffect(Unit) {
+        // Stage 1: Trace outer shield geometry + gentle spring scale
+        launch {
+            logoScale.animateTo(
+                targetValue = 1.0f,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f)
+            )
+        }
+        shieldTraceProgress.animateTo(
+            targetValue = 1.0f,
+            animationSpec = tween(durationMillis = 560, easing = smoothCurve)
+        )
+
+        // Stage 2: Fill shield core + sweep the 3 highway S-curves upward
+        launch {
+            shieldFillAlpha.animateTo(
+                targetValue = 1.0f,
+                animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+            )
+        }
+        launch {
+            highwayTraceProgress.animateTo(
+                targetValue = 1.0f,
+                animationSpec = tween(durationMillis = 520, easing = smoothCurve)
+            )
+        }
+
+        // Stage 3: Subtle radar ring pulse + wordmark reveal
+        delay(180L)
+        launch {
+            radarPulseProgress.animateTo(
+                targetValue = 1.0f,
+                animationSpec = tween(durationMillis = 720, easing = FastOutSlowInEasing)
+            )
+        }
+        launch {
+            wordmarkAlpha.animateTo(
+                targetValue = 1.0f,
+                animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing)
+            )
+        }
+        wordmarkOffsetY.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 380, easing = smoothCurve)
+        )
+
+        delay(420L)
+        onSplashFinished()
+    }
+
+    val bgColor = if (isNightMode) Color(0xFF050810) else Color(0xFFE7EFF4)
+    val wordmarkColor = if (isNightMode) Color(0xFFE2E8F0) else Color(0xFF121314)
+    val subtitleColor = if (isNightMode) Color(0xFF94A3B8) else Color(0xFF5E6163)
+    val pulseColor = if (isNightMode) Color(0xFF38BDF8) else Color(0xFF2563EB)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier.size(164.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .size(164.dp)
+                        .graphicsLayer {
+                            scaleX = logoScale.value
+                            scaleY = logoScale.value
+                        }
+                ) {
+                    val sx = size.width / 108f
+                    val sy = size.height / 108f
+                    val center = Offset(size.width / 2f, size.height / 2f)
+
+                    // Subtle expanding radar pulse ring
+                    val pulse = radarPulseProgress.value
+                    if (pulse > 0f && pulse < 1f) {
+                        drawCircle(
+                            color = pulseColor.copy(alpha = (1f - pulse) * 0.32f),
+                            radius = (size.minDimension * 0.34f) + (size.minDimension * 0.24f * pulse),
+                            center = center,
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                    }
+
+                    // Outer Shield Path (exact ic_hearway_logo.xml geometry)
+                    val outerShield = Path().apply {
+                        moveTo(54f * sx, 8f * sy)
+                        lineTo(90f * sx, 22f * sy)
+                        cubicTo(90f * sx, 56f * sy, 76f * sx, 82f * sy, 54f * sx, 98f * sy)
+                        cubicTo(32f * sx, 82f * sy, 18f * sx, 56f * sy, 18f * sx, 22f * sy)
+                        close()
+                    }
+
+                    // Inner Dark Navy Shield Core
+                    val innerShield = Path().apply {
+                        moveTo(54f * sx, 14f * sy)
+                        lineTo(84f * sx, 26f * sy)
+                        cubicTo(84f * sx, 54f * sy, 72f * sx, 77f * sy, 54f * sx, 91f * sy)
+                        cubicTo(36f * sx, 77f * sy, 24f * sx, 54f * sy, 24f * sx, 26f * sy)
+                        close()
+                    }
+
+                    // Fill fades in once outer trace completes
+                    if (shieldFillAlpha.value > 0f) {
+                        drawPath(
+                            path = outerShield,
+                            color = Color(0xFF2563EB).copy(alpha = shieldFillAlpha.value)
+                        )
+                        drawPath(
+                            path = innerShield,
+                            color = Color(0xFF0B132B).copy(alpha = shieldFillAlpha.value)
+                        )
+                    }
+
+                    // Animated geometric stroke trace of outer shield
+                    val shieldMeasure = PathMeasure()
+                    shieldMeasure.setPath(outerShield, false)
+                    val tracedShield = Path()
+                    shieldMeasure.getSegment(
+                        startDistance = 0f,
+                        stopDistance = shieldMeasure.length * shieldTraceProgress.value,
+                        destination = tracedShield,
+                        startWithMoveTo = true
+                    )
+                    drawPath(
+                        path = tracedShield,
+                        color = if (isNightMode) Color(0xFF38BDF8) else Color(0xFF2563EB),
+                        style = Stroke(
+                            width = 2.8f * sx,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+
+                    // Animated Highway S-Curves sweeping upward inside the shield
+                    val hProgress = highwayTraceProgress.value
+                    if (hProgress > 0f) {
+                        fun drawTracedCurve(fullPath: Path, color: Color, strokeWidth: Float, dashed: Boolean = false) {
+                            val pm = PathMeasure()
+                            pm.setPath(fullPath, false)
+                            val segment = Path()
+                            pm.getSegment(0f, pm.length * hProgress, segment, true)
+                            drawPath(
+                                path = segment,
+                                color = color,
+                                style = Stroke(
+                                    width = strokeWidth * sx,
+                                    cap = StrokeCap.Round,
+                                    pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(5f * sx, 5f * sx), 0f) else null
+                                )
+                            )
+                        }
+
+                        val leftEdge = Path().apply {
+                            moveTo(42f * sx, 78f * sy)
+                            cubicTo(36f * sx, 62f * sy, 64f * sx, 50f * sy, 56f * sx, 28f * sy)
+                        }
+                        val rightEdge = Path().apply {
+                            moveTo(56f * sx, 82f * sy)
+                            cubicTo(50f * sx, 64f * sy, 76f * sx, 52f * sy, 66f * sx, 28f * sy)
+                        }
+                        val centerLine = Path().apply {
+                            moveTo(49f * sx, 76f * sy)
+                            cubicTo(44f * sx, 62f * sy, 70f * sx, 51f * sy, 61f * sx, 30f * sy)
+                        }
+
+                        drawTracedCurve(leftEdge, Color.White, 4.5f)
+                        drawTracedCurve(rightEdge, Color(0xFF60A5FA), 4.5f)
+                        drawTracedCurve(centerLine, Color(0xFF38BDF8), 2.2f, dashed = true)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.graphicsLayer {
+                    alpha = wordmarkAlpha.value
+                    translationY = wordmarkOffsetY.value
+                }
+            ) {
+                Text(
+                    text = "HEARWAY",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = wordmarkColor,
+                    letterSpacing = 5.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "HIGHWAY SAFETY CO-PILOT",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = subtitleColor,
+                    letterSpacing = 2.2.sp
+                )
             }
         }
     }
