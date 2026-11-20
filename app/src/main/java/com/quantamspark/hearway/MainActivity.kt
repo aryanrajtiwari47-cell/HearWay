@@ -67,6 +67,7 @@ import com.quantamspark.hearway.ui.screens.DemoSimulationLabScreen
 import com.quantamspark.hearway.ui.screens.InteractiveDestinationSearchModal
 import com.quantamspark.hearway.ui.screens.Phase4AndroidAutoSplitScreenCockpit
 import com.quantamspark.hearway.ui.screens.ReportAnomalyAndV2vModal
+import com.quantamspark.hearway.ui.screens.Stage0OnboardingScreen
 import com.quantamspark.hearway.ui.screens.Stage1DestinationAndPreCacheOverlay
 import com.quantamspark.hearway.ui.screens.Stage2ActiveHighwayCockpitOverlay
 import com.quantamspark.hearway.ui.screens.Stage3ZeroGlareCriticalAlertSheet
@@ -378,7 +379,15 @@ fun HearWayGoogleMapsRoot(
                         viewModel.seedCleanSpacedNh5Corridor()
                         Toast.makeText(context, "Clean NH-5 Corridor pins restored!", Toast.LENGTH_SHORT).show()
                     },
+                    onOpenOnboardingWalkthrough = { viewModel.openOnboardingWalkthrough() },
                     onBack = { viewModel.returnToRoutePreview() }
+                )
+            }
+
+            NavigationStage.ONBOARDING_WALKTHROUGH -> {
+                Stage0OnboardingScreen(
+                    onComplete = { viewModel.completeOnboarding() },
+                    onSkip = { viewModel.completeOnboarding() }
                 )
             }
         }

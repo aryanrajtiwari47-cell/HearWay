@@ -53,6 +53,12 @@ class HearWayViewModel(
 
     private val _uiState = MutableStateFlow(
         HearWayUiState(
+            stage = if (securityManager.hasCompletedOnboarding.value) {
+                NavigationStage.ROUTE_PREVIEW_PRECACHE
+            } else {
+                NavigationStage.ONBOARDING_WALKTHROUGH
+            },
+            hasCompletedOnboarding = securityManager.hasCompletedOnboarding.value,
             v2vVehicleVisibilityEnabled = securityManager.v2vVisibilityEnabled.value,
             isVehicleVisibilityOn = securityManager.v2vVisibilityEnabled.value,
             cameraDmsEnabled = securityManager.cameraDmsEnabled.value,
@@ -819,6 +825,22 @@ class HearWayViewModel(
 
     fun openSettings() {
         _uiState.update { it.copy(stage = NavigationStage.SETTINGS_SCREEN) }
+    }
+
+    fun completeOnboarding() {
+        securityManager.setOnboardingCompleted(true)
+        _uiState.update {
+            it.copy(
+                hasCompletedOnboarding = true,
+                stage = NavigationStage.ROUTE_PREVIEW_PRECACHE
+            )
+        }
+    }
+
+    fun openOnboardingWalkthrough() {
+        _uiState.update {
+            it.copy(stage = NavigationStage.ONBOARDING_WALKTHROUGH)
+        }
     }
 
     fun toggleAutoDriveDemo() {

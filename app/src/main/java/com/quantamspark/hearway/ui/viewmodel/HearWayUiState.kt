@@ -23,7 +23,8 @@ enum class NavigationStage {
     ACTIVE_DRIVING_COCKPIT,
     SETTINGS_SCREEN,
     ANDROID_AUTO_PREVIEW,
-    DEMO_MODE_LAB
+    DEMO_MODE_LAB,
+    ONBOARDING_WALKTHROUGH
 }
 
 enum class V2vBehaviorType(
@@ -89,6 +90,7 @@ enum class DmsDriverStatus(val label: String, val isWarning: Boolean) {
 
 data class HearWayUiState(
     val stage: NavigationStage = NavigationStage.ROUTE_PREVIEW_PRECACHE,
+    val hasCompletedOnboarding: Boolean = false,
 
     // Road-Snapped Vehicle Telemetry (Guarded against 0.0, 0.0)
     val carLat: Double = 30.6731,

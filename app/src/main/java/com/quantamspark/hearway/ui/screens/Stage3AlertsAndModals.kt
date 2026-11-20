@@ -1,5 +1,6 @@
 package com.quantamspark.hearway.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
@@ -431,6 +433,7 @@ fun CleanSettingsScreen(
     onTagMlEvent: (String) -> Unit = {},
     onClearAllPins: () -> Unit,
     onRestoreNh5Corridor: () -> Unit,
+    onOpenOnboardingWalkthrough: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val isNight = uiState.nightModeOledEnabled
@@ -838,6 +841,52 @@ fun CleanSettingsScreen(
                         Text("Restore NH-5 Corridor Pins", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                         Icon(imageVector = Icons.Default.Refresh, contentDescription = "Restore NH-5", tint = Color(0xFF38BDF8))
                     }
+                }
+            }
+        }
+
+        // Section 6: Feature Tour & Onboarding Walkthrough
+        Text(
+            text = "FEATURE TOUR & ONBOARDING",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF64748B),
+            letterSpacing = 1.sp,
+            modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 6.dp)
+        )
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = cardBg),
+            border = BorderStroke(1.dp, cardBorderColor),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenOnboardingWalkthrough() }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Replay Interactive Feature Tour",
+                            color = accentBlue,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = "9-slide animated Material 3 walkthrough of all HearWay features.",
+                            color = secondaryText,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.Explore,
+                        contentDescription = "Feature Tour",
+                        tint = accentBlue
+                    )
                 }
             }
         }

@@ -65,6 +65,16 @@ class SecurityAndModeManager(context: Context) {
     )
     val hasAcceptedPrivacyConsent: StateFlow<Boolean> = _hasAcceptedPrivacyConsent.asStateFlow()
 
+    private val _hasCompletedOnboarding = MutableStateFlow(
+        prefs.getBoolean("has_completed_onboarding", false)
+    )
+    val hasCompletedOnboarding: StateFlow<Boolean> = _hasCompletedOnboarding.asStateFlow()
+
+    fun setOnboardingCompleted(completed: Boolean) {
+        prefs.edit().putBoolean("has_completed_onboarding", completed).apply()
+        _hasCompletedOnboarding.value = completed
+    }
+
     val persistentVoterToken: String by lazy { getOrCreateVoterToken() }
     val anonymousDeviceHash: String get() = persistentVoterToken
 
