@@ -14,6 +14,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -46,9 +48,11 @@ import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Navigation
@@ -86,7 +90,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import com.quantamspark.hearway.R
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -106,6 +112,13 @@ import kotlin.math.sin
 
 private const val ONBOARDING_PAGE_COUNT = 9
 
+private data class OnboardingSlideMeta(
+    val title: String,
+    val subtitle: String,
+    val accent: Color,
+    val badge: String
+)
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun Stage0OnboardingScreen(
@@ -115,30 +128,77 @@ fun Stage0OnboardingScreen(
 ) {
     val pagerState = rememberPagerState(pageCount = { ONBOARDING_PAGE_COUNT })
     val coroutineScope = rememberCoroutineScope()
+    var showInteractiveDemoSheet by remember { mutableStateOf(false) }
 
-    // Per-slide fluid accent colors for atmospheric backdrop + pill CTA
-    val slideAccents = remember {
+    val slides = remember {
         listOf(
-            Color(0xFF0284C7), // Slide 1: Aegis Radar (Cobalt)
-            Color(0xFF10B981), // Slide 2: 4-Pillar Consensus (Emerald)
-            Color(0xFFF59E0B), // Slide 3: Passive IMU (Amber)
-            Color(0xFFEF4444), // Slide 4: V2V Relay (Crimson)
-            Color(0xFF38BDF8), // Slide 5: Voice NLU (Sky)
-            Color(0xFFD97706), // Slide 6: 4W / 2W Profiles (Gold)
-            Color(0xFF059669), // Slide 7: Offline Cache (Green)
-            Color(0xFF0EA5E9), // Slide 8: Free Cruise (Ocean)
-            Color(0xFF2563EB)  // Slide 9: Ignition (Highway Blue)
+            OnboardingSlideMeta(
+                title = "Aegis Spatial\nHighway Radar",
+                subtitle = "A live 500-meter predictive safety bubble scanning potholes, breakers, and vehicles ahead.",
+                accent = Color(0xFF0284C7),
+                badge = "500m Predictive Bubble"
+            ),
+            OnboardingSlideMeta(
+                title = "4-Pillar Truth\nConsensus",
+                subtitle = "Anti-Sybil scoring combines votes, OSM, IMU jolts, and ghost braking before alerting.",
+                accent = Color(0xFF10B981),
+                badge = "Zero Road Spam"
+            ),
+            OnboardingSlideMeta(
+                title = "Zero-Touch\nIMU Telemetry",
+                subtitle = "50 Hz gravity-normalized sensors detect deep potholes automatically while you drive.",
+                accent = Color(0xFFF59E0B),
+                badge = "Hands-Free Detection"
+            ),
+            OnboardingSlideMeta(
+                title = "V2V Emergency\nBraking Relay",
+                subtitle = "Instant 1.2-second peer beacons warn trailing drivers of sudden hard brakes ahead.",
+                accent = Color(0xFFEF4444),
+                badge = "1.2s Live Mesh"
+            ),
+            OnboardingSlideMeta(
+                title = "Bilingual Voice\nCo-Pilot",
+                subtitle = "Speak naturally in Hindi, English, or Hinglish to tag and confirm hazards hands-free.",
+                accent = Color(0xFF38BDF8),
+                badge = "Hindi • English • Hinglish"
+            ),
+            OnboardingSlideMeta(
+                title = "Dual 4W Car &\n2W Rider Modes",
+                subtitle = "Dynamically tunes lean-angle physics, helmet audio, glove buttons, and camera DMS.",
+                accent = Color(0xFFD97706),
+                badge = "Car & Motorcycle Tuned"
+            ),
+            OnboardingSlideMeta(
+                title = "Zero-Cellular\nCorridor Cache",
+                subtitle = "Pre-caches highway hazards into local SQLite Room DB so alerts never drop in dead zones.",
+                accent = Color(0xFF059669),
+                badge = "100% Offline Ready"
+            ),
+            OnboardingSlideMeta(
+                title = "Corridor Nav or\nFree Cruise",
+                subtitle = "Switch between turn-by-turn highway guidance and an uncluttered open-map safety radar.",
+                accent = Color(0xFF0EA5E9),
+                badge = "Clean 80% Open Map"
+            ),
+            OnboardingSlideMeta(
+                title = "Private by Design.\nReady to Drive.",
+                subtitle = "On-device camera DMS in volatile RAM and anonymous telemetry with full user control.",
+                accent = Color(0xFF2563EB),
+                badge = "On-Device Privacy"
+            )
         )
     }
+
+    val currentSlide = slides[pagerState.currentPage.coerceIn(0, slides.lastIndex)]
     val activeAccent by animateColorAsState(
-        targetValue = slideAccents[pagerState.currentPage.coerceIn(0, slideAccents.lastIndex)],
+        targetValue = currentSlide.accent,
         animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
         label = "fluidSlideAccent"
     )
 
-    // Slow fluid ambient drift for living background orbs
-    val ambientTransition = rememberInfiniteTransition(label = "fluidOrbs")
-    val orbDrift by ambientTransition.animateFloat(
+    // Continuous living motion clock for ambient orbs & animated vector scenes
+    val infiniteTransition = rememberInfiniteTransition(label = "fluidOnboardingMotion")
+    val orbDrift by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = (2f * Math.PI).toFloat(),
         animationSpec = infiniteRepeatable(
@@ -146,6 +206,15 @@ fun Stage0OnboardingScreen(
             repeatMode = RepeatMode.Restart
         ),
         label = "orbDrift"
+    )
+    val scenePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "scenePhase"
     )
 
     Box(
@@ -157,34 +226,48 @@ fun Stage0OnboardingScreen(
                 )
             )
     ) {
-        // Living fluid atmospheric glow backdrop
+        // Full-bleed color-changing fluid atmospheric backdrop
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val topOrbCenter = Offset(
-                x = size.width * (0.28f + 0.14f * cos(orbDrift)),
-                y = size.height * (0.16f + 0.05f * sin(orbDrift))
+            val topOrb = Offset(
+                x = size.width * (0.26f + 0.16f * cos(orbDrift)),
+                y = size.height * (0.18f + 0.06f * sin(orbDrift))
             )
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(activeAccent.copy(alpha = 0.34f), Color.Transparent),
-                    center = topOrbCenter,
-                    radius = size.width * 0.85f
+                    colors = listOf(activeAccent.copy(alpha = 0.42f), Color.Transparent),
+                    center = topOrb,
+                    radius = size.width * 0.95f
                 ),
-                radius = size.width * 0.85f,
-                center = topOrbCenter
+                radius = size.width * 0.95f,
+                center = topOrb
             )
 
-            val bottomOrbCenter = Offset(
-                x = size.width * (0.76f - 0.12f * sin(orbDrift)),
-                y = size.height * (0.82f + 0.04f * cos(orbDrift))
+            val centerOrb = Offset(
+                x = size.width * (0.50f + 0.08f * sin(orbDrift)),
+                y = size.height * (0.54f + 0.04f * cos(orbDrift))
             )
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(activeAccent.copy(alpha = 0.22f), Color.Transparent),
-                    center = bottomOrbCenter,
-                    radius = size.width * 0.72f
+                    colors = listOf(activeAccent.copy(alpha = 0.24f), Color.Transparent),
+                    center = centerOrb,
+                    radius = size.width * 0.78f
                 ),
-                radius = size.width * 0.72f,
-                center = bottomOrbCenter
+                radius = size.width * 0.78f,
+                center = centerOrb
+            )
+
+            val bottomOrb = Offset(
+                x = size.width * (0.78f - 0.14f * sin(orbDrift)),
+                y = size.height * (0.86f + 0.04f * cos(orbDrift))
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(activeAccent.copy(alpha = 0.28f), Color.Transparent),
+                    center = bottomOrb,
+                    radius = size.width * 0.75f
+                ),
+                radius = size.width * 0.75f,
+                center = bottomOrb
             )
         }
 
@@ -194,11 +277,11 @@ fun Stage0OnboardingScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Top Bar: HearWay Shield Brand Identity, Step Counter & Skip
+            // Top Bar: HearWay Shield Brand Identity & Skip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 22.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -206,31 +289,23 @@ fun Stage0OnboardingScreen(
                     Image(
                         painter = painterResource(id = R.drawable.ic_hearway_logo),
                         contentDescription = "HearWay Shield Logo",
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(34.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = "HEARWAY",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFFF8FAFC),
-                            letterSpacing = 1.6.sp
-                        )
-                        Text(
-                            text = "Step ${pagerState.currentPage + 1} of $ONBOARDING_PAGE_COUNT",
-                            fontSize = 10.5.sp,
-                            color = Color(0xFF94A3B8),
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
+                    Text(
+                        text = "HEARWAY",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFFF8FAFC),
+                        letterSpacing = 1.8.sp
+                    )
                 }
 
                 if (pagerState.currentPage < ONBOARDING_PAGE_COUNT - 1) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = Color.White.copy(alpha = 0.10f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
                             .clickable { onSkip() }
@@ -240,77 +315,127 @@ fun Stage0OnboardingScreen(
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFE2E8F0),
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 6.dp)
                         )
                     }
                 }
             }
 
-            // Fluid Parallax Horizontal Pager with Elevated Interactive Card
+            // Full-Bleed Edge-to-Edge Parallax Pager (Editorial Header + Animated Vector Scene)
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) { page ->
+                val slide = slides[page]
                 val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
                     .coerceIn(-1f, 1f)
                 val absOffset = abs(pageOffset)
-                val cardScale = 1f - (absOffset * 0.065f)
-                val cardAlpha = 1f - (absOffset * 0.45f)
 
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .padding(horizontal = 24.dp)
                         .graphicsLayer {
-                            scaleX = cardScale
-                            scaleY = cardScale
-                            alpha = cardAlpha
-                            translationX = pageOffset * 28f
-                        }
+                            alpha = 1f - (absOffset * 0.55f)
+                            translationX = pageOffset * 34f
+                        },
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Card(
-                        shape = RoundedCornerShape(26.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xF7F8FAFC)),
-                        border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.28f)),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
-                        modifier = Modifier.fillMaxSize()
+                    // Editorial Left-Aligned Headline & Subtitle (Image 1 Style)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
                     ) {
-                        Column(
+                        Text(
+                            text = slide.title,
+                            fontSize = 30.sp,
+                            lineHeight = 35.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFFF8FAFC),
+                            letterSpacing = (-0.5).sp
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = slide.subtitle,
+                            fontSize = 14.5.sp,
+                            lineHeight = 21.sp,
+                            color = Color(0xFFCBD5E1),
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    // Centerpiece Full-Screen Animated Flat-Vector Circular Scene (Image 2 Style)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .graphicsLayer {
+                                val s = 1f - (absOffset * 0.12f)
+                                scaleX = s
+                                scaleY = s
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedVectorSceneForSlide(
+                            page = page,
+                            accent = slide.accent,
+                            phase = scenePhase,
+                            modifier = Modifier.size(286.dp)
+                        )
+                    }
+
+                    // Subtle Feature Pill & Interactive Hint
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color.White.copy(alpha = 0.09f),
+                            border = BorderStroke(1.dp, slide.accent.copy(alpha = 0.45f)),
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 18.dp, vertical = 14.dp)
-                                .verticalScroll(rememberScrollState()),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { showInteractiveDemoSheet = true }
                         ) {
-                            when (page) {
-                                0 -> Slide1WelcomeAegisRadar()
-                                1 -> Slide2FourPillarConsensus()
-                                2 -> Slide3PassiveImuTelemetry()
-                                3 -> Slide4V2vSafetyMesh()
-                                4 -> Slide5BilingualVoiceNlu()
-                                5 -> Slide6DualCockpitProfiles()
-                                6 -> Slide7OfflineCorridorCaching()
-                                7 -> Slide8NavigationVsFreeCruise()
-                                8 -> Slide9PrivacyAndIgnition(onIgnite = onComplete)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(slide.accent)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "${slide.badge}  •  Tap (i) for Live Demo",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFE2E8F0)
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // Fluid Bottom Dock: Expanding Spring Pills + Full-Width Pill CTA
+            // Bottom Dock: Centered Spring Progress Pills + Bottom-Left (i) Interactive Demo Button + Full-Width Pill CTA
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 22.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(bottom = 12.dp)
+                    modifier = Modifier.padding(bottom = 14.dp)
                 ) {
                     repeat(ONBOARDING_PAGE_COUNT) { index ->
                         val isSelected = pagerState.currentPage == index
@@ -320,7 +445,7 @@ fun Stage0OnboardingScreen(
                             label = "pillWidth"
                         )
                         val pillColor by animateColorAsState(
-                            targetValue = if (isSelected) activeAccent else Color.White.copy(alpha = 0.26f),
+                            targetValue = if (isSelected) activeAccent else Color.White.copy(alpha = 0.28f),
                             animationSpec = tween(durationMillis = 220),
                             label = "pillColor"
                         )
@@ -336,30 +461,26 @@ fun Stage0OnboardingScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AnimatedVisibility(visible = pagerState.currentPage > 0) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    coroutineScope.launch {
-                                        pagerState.animateScrollToPage(pagerState.currentPage - 1)
-                                    }
-                                }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.ArrowBack,
-                                    contentDescription = "Previous Slide",
-                                    tint = Color.White
-                                )
-                            }
+                    // Bottom-Left Interactive (i) Button → Full Interactive Demo Mode
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.14f),
+                        border = BorderStroke(1.5.dp, activeAccent.copy(alpha = 0.75f)),
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .clickable { showInteractiveDemoSheet = true }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Info,
+                                contentDescription = "Open Full Interactive Demo",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
                     }
 
@@ -374,16 +495,16 @@ fun Stage0OnboardingScreen(
                                 }
                             }
                         },
-                        shape = RoundedCornerShape(26.dp),
+                        shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = activeAccent),
                         modifier = Modifier
                             .weight(1f)
-                            .height(50.dp)
+                            .height(52.dp)
                     ) {
                         Text(
-                            text = if (isLastPage) "Finish & Ignite Cockpit" else "Next",
+                            text = if (isLastPage) "Finish & Ignite" else "Next",
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 15.sp,
+                            fontSize = 15.5.sp,
                             color = Color.White
                         )
                         if (!isLastPage) {
@@ -392,11 +513,464 @@ fun Stage0OnboardingScreen(
                                 imageVector = Icons.Default.ArrowForward,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                 }
+            }
+        }
+
+        // Full Interactive Demo Mode Sheet (Triggered by Bottom-Left (i) Button)
+        AnimatedVisibility(
+            visible = showInteractiveDemoSheet,
+            enter = slideInVertically(animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f)) { it } + fadeIn(tween(200)),
+            exit = slideOutVertically(animationSpec = tween(220, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(160))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xB8050810))
+                    .clickable { showInteractiveDemoSheet = false }
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    color = Color(0xFFF8FAFC),
+                    shadowElevation = 18.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .padding(top = 56.dp)
+                        .clickable(enabled = false) {}
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = activeAccent.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "INTERACTIVE DEMO • ${pagerState.currentPage + 1}/$ONBOARDING_PAGE_COUNT",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = activeAccent,
+                                        letterSpacing = 0.8.sp,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = { showInteractiveDemoSheet = false },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFE2E8F0))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close Interactive Demo",
+                                    tint = HearWayPalette.TextPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            when (pagerState.currentPage) {
+                                0 -> Slide1WelcomeAegisRadar()
+                                1 -> Slide2FourPillarConsensus()
+                                2 -> Slide3PassiveImuTelemetry()
+                                3 -> Slide4V2vSafetyMesh()
+                                4 -> Slide5BilingualVoiceNlu()
+                                5 -> Slide6DualCockpitProfiles()
+                                6 -> Slide7OfflineCorridorCaching()
+                                7 -> Slide8NavigationVsFreeCruise()
+                                8 -> Slide9PrivacyAndIgnition(
+                                    onIgnite = {
+                                        showInteractiveDemoSheet = false
+                                        onComplete()
+                                    }
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-screen animated flat-vector circular illustrations inspired by clean scenic vector motion:
+ * Every slide plays a continuous 60fps geometric animation tailored to HearWay's road-safety theme.
+ */
+@Composable
+private fun AnimatedVectorSceneForSlide(
+    page: Int,
+    accent: Color,
+    phase: Float,
+    modifier: Modifier = Modifier
+) {
+    val angleRad = phase * 2f * Math.PI.toFloat()
+
+    Canvas(modifier = modifier) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val r = size.minDimension * 0.42f
+
+        // Soft outer concentric rings
+        drawCircle(
+            color = accent.copy(alpha = 0.16f),
+            radius = r * 1.14f,
+            center = Offset(cx, cy),
+            style = Stroke(width = 1.5.dp.toPx())
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(accent.copy(alpha = 0.22f), Color(0xFF0B132B).copy(alpha = 0.88f)),
+                center = Offset(cx, cy),
+                radius = r
+            ),
+            radius = r,
+            center = Offset(cx, cy)
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.22f),
+            radius = r,
+            center = Offset(cx, cy),
+            style = Stroke(width = 2.dp.toPx())
+        )
+
+        when (page) {
+            // Slide 1: Scenic Mountain Highway + Expanding Aegis Radar Waves
+            0 -> {
+                val roadY = cy + r * 0.44f
+                // Stylized vector mountain peaks (Image 2 scenic nod)
+                val mountains = Path().apply {
+                    moveTo(cx - r * 0.72f, roadY)
+                    lineTo(cx - r * 0.30f, cy - r * 0.14f)
+                    lineTo(cx + r * 0.06f, roadY)
+                    moveTo(cx - r * 0.10f, roadY)
+                    lineTo(cx + r * 0.34f, cy - r * 0.26f)
+                    lineTo(cx + r * 0.74f, roadY)
+                }
+                drawPath(mountains, color = Color(0xFF334155).copy(alpha = 0.75f))
+
+                // Rising ambient sun/moon orb
+                drawCircle(
+                    color = Color(0xFFFDE047).copy(alpha = 0.85f),
+                    radius = r * 0.16f,
+                    center = Offset(cx + r * 0.02f, cy - r * 0.24f + sin(angleRad) * 5f)
+                )
+
+                // Expanding sonar rings
+                listOf(phase, (phase + 0.5f) % 1f).forEach { wave ->
+                    drawCircle(
+                        color = accent.copy(alpha = (1f - wave) * 0.7f),
+                        radius = r * (0.20f + 0.70f * wave),
+                        center = Offset(cx, cy + r * 0.06f),
+                        style = Stroke(width = 2.5.dp.toPx())
+                    )
+                }
+
+                // Highway tarmac strip + scrolling dashes
+                drawLine(
+                    color = Color(0xFF1E293B),
+                    start = Offset(cx - r * 0.76f, roadY),
+                    end = Offset(cx + r * 0.76f, roadY),
+                    strokeWidth = 14.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                for (i in -3..3) {
+                    val dashX = cx + ((i * 28f + phase * 56f) % (r * 1.1f)) - r * 0.2f
+                    if (dashX in (cx - r * 0.65f)..(cx + r * 0.65f)) {
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.75f),
+                            start = Offset(dashX, roadY),
+                            end = Offset(dashX + 12f, roadY),
+                            strokeWidth = 2.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+
+                // Vector Car silhouette
+                drawRoundRect(
+                    color = Color(0xFF38BDF8),
+                    topLeft = Offset(cx - 22.dp.toPx(), roadY - 14.dp.toPx()),
+                    size = Size(44.dp.toPx(), 16.dp.toPx()),
+                    cornerRadius = CornerRadius(6.dp.toPx())
+                )
+                drawCircle(Color(0xFFEF4444), radius = 5.dp.toPx(), center = Offset(cx + r * 0.42f, cy - r * 0.10f))
+                drawCircle(Color(0xFFF59E0B), radius = 5.dp.toPx(), center = Offset(cx - r * 0.44f, cy + r * 0.08f))
+            }
+
+            // Slide 2: Circular 4-Pillar Trust Gauge + Orbiting Verification Nodes
+            1 -> {
+                val sweep = 180f + (155f * (0.5f + 0.5f * sin(angleRad)))
+                drawArc(
+                    color = Color.White.copy(alpha = 0.14f),
+                    startAngle = -90f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = Offset(cx - r * 0.68f, cy - r * 0.68f),
+                    size = Size(r * 1.36f, r * 1.36f),
+                    style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = accent,
+                    startAngle = -90f,
+                    sweepAngle = sweep,
+                    useCenter = false,
+                    topLeft = Offset(cx - r * 0.68f, cy - r * 0.68f),
+                    size = Size(r * 1.36f, r * 1.36f),
+                    style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
+                )
+                // 4 orbiting verification pillar nodes
+                val nodeColors = listOf(Color(0xFF10B981), Color(0xFF38BDF8), Color(0xFFF59E0B), Color(0xFFA78BFA))
+                nodeColors.forEachIndexed { idx, col ->
+                    val a = angleRad * 0.6f + (idx * Math.PI.toFloat() / 2f)
+                    val nx = cx + cos(a) * r * 0.68f
+                    val ny = cy + sin(a) * r * 0.68f
+                    drawCircle(col, radius = 9.dp.toPx(), center = Offset(nx, ny))
+                    drawCircle(Color.White, radius = 3.5.dp.toPx(), center = Offset(nx, ny))
+                }
+                // Center checkmark badge
+                drawCircle(accent.copy(alpha = 0.25f), radius = r * 0.30f, center = Offset(cx, cy))
+                val checkPath = Path().apply {
+                    moveTo(cx - 14.dp.toPx(), cy + 2.dp.toPx())
+                    lineTo(cx - 4.dp.toPx(), cy + 12.dp.toPx())
+                    lineTo(cx + 16.dp.toPx(), cy - 10.dp.toPx())
+                }
+                drawPath(checkPath, color = Color.White, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round))
+            }
+
+            // Slide 3: Bouncing Suspension Car + Live Seismic IMU Wave
+            2 -> {
+                val wavePath = Path()
+                val steps = 36
+                val startX = cx - r * 0.78f
+                val span = r * 1.56f
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val x = startX + t * span
+                    val spikeDist = abs(t - phase)
+                    val bump = if (spikeDist < 0.14f) {
+                        sin((t - phase) * 32f) * (1f - spikeDist / 0.14f) * r * 0.34f
+                    } else {
+                        sin(t * 14f + angleRad) * 6f
+                    }
+                    val y = cy + r * 0.20f + bump
+                    if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
+                }
+                drawPath(wavePath, color = accent, style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round))
+
+                // Bouncing car above wave
+                val bounceY = -abs(sin(angleRad * 2f)) * 14.dp.toPx()
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset(cx - 26.dp.toPx(), cy - 30.dp.toPx() + bounceY),
+                    size = Size(52.dp.toPx(), 20.dp.toPx()),
+                    cornerRadius = CornerRadius(7.dp.toPx())
+                )
+                drawCircle(accent, radius = 6.dp.toPx(), center = Offset(cx - 14.dp.toPx(), cy - 8.dp.toPx() + bounceY))
+                drawCircle(accent, radius = 6.dp.toPx(), center = Offset(cx + 14.dp.toPx(), cy - 8.dp.toPx() + bounceY))
+            }
+
+            // Slide 4: V2V Two-Car Highway Relay + Pulsing Radio Arcs
+            3 -> {
+                val roadY = cy + r * 0.14f
+                drawLine(
+                    color = Color(0xFF334155),
+                    start = Offset(cx - r * 0.80f, roadY),
+                    end = Offset(cx + r * 0.80f, roadY),
+                    strokeWidth = 20.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                // Lead Car A (Right, braking red)
+                val carAX = cx + r * 0.34f
+                drawRoundRect(
+                    color = Color(0xFFEF4444),
+                    topLeft = Offset(carAX - 20.dp.toPx(), roadY - 12.dp.toPx()),
+                    size = Size(40.dp.toPx(), 16.dp.toPx()),
+                    cornerRadius = CornerRadius(5.dp.toPx())
+                )
+                // Trailing Car B (Left, blue)
+                val carBX = cx - r * 0.42f
+                drawRoundRect(
+                    color = Color(0xFF38BDF8),
+                    topLeft = Offset(carBX - 20.dp.toPx(), roadY - 12.dp.toPx()),
+                    size = Size(40.dp.toPx(), 16.dp.toPx()),
+                    cornerRadius = CornerRadius(5.dp.toPx())
+                )
+                // Pulsing V2V radio arcs traveling from Car A to Car B
+                listOf(phase, (phase + 0.33f) % 1f, (phase + 0.66f) % 1f).forEach { p ->
+                    val arcR = r * (0.14f + 0.46f * p)
+                    drawArc(
+                        color = Color(0xFFF87171).copy(alpha = (1f - p) * 0.85f),
+                        startAngle = 140f,
+                        sweepAngle = 80f,
+                        useCenter = false,
+                        topLeft = Offset(carAX - arcR, roadY - arcR),
+                        size = Size(arcR * 2f, arcR * 2f),
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+            }
+
+            // Slide 5: Bilingual Voice NLU Acoustic Equalizer Halo
+            4 -> {
+                drawCircle(
+                    color = accent.copy(alpha = 0.22f + 0.14f * sin(angleRad)),
+                    radius = r * 0.56f,
+                    center = Offset(cx, cy)
+                )
+                val barCount = 7
+                val spacing = 14.dp.toPx()
+                val startX = cx - ((barCount - 1) * spacing) / 2f
+                for (i in 0 until barCount) {
+                    val h = (18f + 36f * abs(sin(angleRad * 1.5f + i * 0.7f))).dp.toPx()
+                    val bx = startX + i * spacing
+                    drawLine(
+                        color = if (i % 2 == 0) Color.White else accent,
+                        start = Offset(bx, cy - h / 2f),
+                        end = Offset(bx, cy + h / 2f),
+                        strokeWidth = 6.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+
+            // Slide 6: Dual 4W / 2W Lean-Angle Telemetry Medallion
+            5 -> {
+                val leanAngle = sin(angleRad) * 28f
+                drawArc(
+                    color = Color.White.copy(alpha = 0.16f),
+                    startAngle = 200f,
+                    sweepAngle = 140f,
+                    useCenter = false,
+                    topLeft = Offset(cx - r * 0.70f, cy - r * 0.70f),
+                    size = Size(r * 1.40f, r * 1.40f),
+                    style = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = accent,
+                    startAngle = 270f,
+                    sweepAngle = leanAngle,
+                    useCenter = false,
+                    topLeft = Offset(cx - r * 0.70f, cy - r * 0.70f),
+                    size = Size(r * 1.40f, r * 1.40f),
+                    style = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round)
+                )
+                // Tilting horizon line
+                val dx = cos(Math.toRadians(leanAngle.toDouble())).toFloat() * r * 0.45f
+                val dy = sin(Math.toRadians(leanAngle.toDouble())).toFloat() * r * 0.45f
+                drawLine(
+                    color = Color.White,
+                    start = Offset(cx - dx, cy - dy),
+                    end = Offset(cx + dx, cy + dy),
+                    strokeWidth = 4.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawCircle(accent, radius = 12.dp.toPx(), center = Offset(cx, cy))
+                drawCircle(Color.White, radius = 5.dp.toPx(), center = Offset(cx, cy))
+            }
+
+            // Slide 7: Offline Corridor Circular Pre-Cache Sweep (Image 2 75% ring nod)
+            6 -> {
+                val sweep = 360f * phase
+                drawArc(
+                    color = Color.White.copy(alpha = 0.15f),
+                    startAngle = -90f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = Offset(cx - r * 0.68f, cy - r * 0.68f),
+                    size = Size(r * 1.36f, r * 1.36f),
+                    style = Stroke(width = 11.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = accent,
+                    startAngle = -90f,
+                    sweepAngle = sweep,
+                    useCenter = false,
+                    topLeft = Offset(cx - r * 0.68f, cy - r * 0.68f),
+                    size = Size(r * 1.36f, r * 1.36f),
+                    style = Stroke(width = 11.dp.toPx(), cap = StrokeCap.Round)
+                )
+                // Center SQLite shield stack
+                listOf(-18f, 0f, 18f).forEachIndexed { idx, offsetY ->
+                    val lit = phase > (idx + 1) * 0.28f
+                    drawRoundRect(
+                        color = if (lit) accent else Color(0xFF334155),
+                        topLeft = Offset(cx - 26.dp.toPx(), cy + offsetY.dp.toPx() - 6.dp.toPx()),
+                        size = Size(52.dp.toPx(), 11.dp.toPx()),
+                        cornerRadius = CornerRadius(5.dp.toPx())
+                    )
+                }
+            }
+
+            // Slide 8: Guided Route Polyline Morphing with Free Cruise Radar
+            7 -> {
+                val sCurve = Path().apply {
+                    moveTo(cx - r * 0.30f, cy + r * 0.56f)
+                    cubicTo(cx - r * 0.44f, cy + r * 0.10f, cx + r * 0.44f, cy - r * 0.10f, cx + r * 0.24f, cy - r * 0.56f)
+                }
+                drawPath(sCurve, color = accent.copy(alpha = 0.85f), style = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round))
+                drawCircle(
+                    color = Color(0xFF34D399).copy(alpha = (1f - phase) * 0.7f),
+                    radius = r * (0.16f + 0.56f * phase),
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 2.5.dp.toPx())
+                )
+                drawCircle(Color.White, radius = 9.dp.toPx(), center = Offset(cx, cy))
+                drawCircle(accent, radius = 5.dp.toPx(), center = Offset(cx, cy))
+            }
+
+            // Slide 9: Glowing Privacy Shield + Ignition Aura
+            else -> {
+                listOf(phase, (phase + 0.5f) % 1f).forEach { wave ->
+                    drawCircle(
+                        color = accent.copy(alpha = (1f - wave) * 0.6f),
+                        radius = r * (0.34f + 0.52f * wave),
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                }
+                val s = r * 0.012f
+                val shield = Path().apply {
+                    moveTo(cx, cy - 42f * s)
+                    lineTo(cx + 34f * s, cy - 28f * s)
+                    cubicTo(cx + 34f * s, cy + 6f * s, cx + 20f * s, cy + 30f * s, cx, cy + 44f * s)
+                    cubicTo(cx - 20f * s, cy + 30f * s, cx - 34f * s, cy + 6f * s, cx - 34f * s, cy - 28f * s)
+                    close()
+                }
+                drawPath(shield, color = accent.copy(alpha = 0.85f))
+                drawPath(shield, color = Color.White.copy(alpha = 0.85f), style = Stroke(width = 2.5.dp.toPx()))
+                val check = Path().apply {
+                    moveTo(cx - 12.dp.toPx(), cy + 2.dp.toPx())
+                    lineTo(cx - 3.dp.toPx(), cy + 11.dp.toPx())
+                    lineTo(cx + 14.dp.toPx(), cy - 9.dp.toPx())
+                }
+                drawPath(check, color = Color.White, style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round))
             }
         }
     }
