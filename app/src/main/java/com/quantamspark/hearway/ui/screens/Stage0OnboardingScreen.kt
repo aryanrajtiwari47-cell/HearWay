@@ -92,6 +92,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -99,6 +100,7 @@ import androidx.compose.ui.unit.sp
 import com.quantamspark.hearway.ui.theme.HearWayPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -114,162 +116,287 @@ fun Stage0OnboardingScreen(
     val pagerState = rememberPagerState(pageCount = { ONBOARDING_PAGE_COUNT })
     val coroutineScope = rememberCoroutineScope()
 
-    Column(
+    // Per-slide fluid accent colors for atmospheric backdrop + pill CTA
+    val slideAccents = remember {
+        listOf(
+            Color(0xFF0284C7), // Slide 1: Aegis Radar (Cobalt)
+            Color(0xFF10B981), // Slide 2: 4-Pillar Consensus (Emerald)
+            Color(0xFFF59E0B), // Slide 3: Passive IMU (Amber)
+            Color(0xFFEF4444), // Slide 4: V2V Relay (Crimson)
+            Color(0xFF38BDF8), // Slide 5: Voice NLU (Sky)
+            Color(0xFFD97706), // Slide 6: 4W / 2W Profiles (Gold)
+            Color(0xFF059669), // Slide 7: Offline Cache (Green)
+            Color(0xFF0EA5E9), // Slide 8: Free Cruise (Ocean)
+            Color(0xFF2563EB)  // Slide 9: Ignition (Highway Blue)
+        )
+    }
+    val activeAccent by animateColorAsState(
+        targetValue = slideAccents[pagerState.currentPage.coerceIn(0, slideAccents.lastIndex)],
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        label = "fluidSlideAccent"
+    )
+
+    // Slow fluid ambient drift for living background orbs
+    val ambientTransition = rememberInfiniteTransition(label = "fluidOrbs")
+    val orbDrift by ambientTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 12_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "orbDrift"
+    )
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFF8FAFC))
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        // Top App Bar: Brand Identity & Skip Action
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_hearway_logo),
-                    contentDescription = "HearWay Shield Logo",
-                    modifier = Modifier.size(36.dp)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF050810), Color(0xFF0B132B), Color(0xFF060911))
                 )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = "HEARWAY",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = HearWayPalette.TextPrimary,
-                        letterSpacing = 1.2.sp
-                    )
-                    Text(
-                        text = "Highway Safety Co-Pilot",
-                        fontSize = 10.5.sp,
-                        color = HearWayPalette.TextSecondary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
+            )
+    ) {
+        // Living fluid atmospheric glow backdrop
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val topOrbCenter = Offset(
+                x = size.width * (0.28f + 0.14f * cos(orbDrift)),
+                y = size.height * (0.16f + 0.05f * sin(orbDrift))
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(activeAccent.copy(alpha = 0.34f), Color.Transparent),
+                    center = topOrbCenter,
+                    radius = size.width * 0.85f
+                ),
+                radius = size.width * 0.85f,
+                center = topOrbCenter
+            )
 
-            if (pagerState.currentPage < ONBOARDING_PAGE_COUNT - 1) {
-                TextButton(onClick = onSkip) {
-                    Text(
-                        text = "Skip",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = HearWayPalette.TextSecondary
-                    )
-                }
-            }
+            val bottomOrbCenter = Offset(
+                x = size.width * (0.76f - 0.12f * sin(orbDrift)),
+                y = size.height * (0.82f + 0.04f * cos(orbDrift))
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(activeAccent.copy(alpha = 0.22f), Color.Transparent),
+                    center = bottomOrbCenter,
+                    radius = size.width * 0.72f
+                ),
+                radius = size.width * 0.72f,
+                center = bottomOrbCenter
+            )
         }
 
-        // Horizontal Pager (Slide Canvas)
-        HorizontalPager(
-            state = pagerState,
+        Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) { page ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp)
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                when (page) {
-                    0 -> Slide1WelcomeAegisRadar()
-                    1 -> Slide2FourPillarConsensus()
-                    2 -> Slide3PassiveImuTelemetry()
-                    3 -> Slide4V2vSafetyMesh()
-                    4 -> Slide5BilingualVoiceNlu()
-                    5 -> Slide6DualCockpitProfiles()
-                    6 -> Slide7OfflineCorridorCaching()
-                    7 -> Slide8NavigationVsFreeCruise()
-                    8 -> Slide9PrivacyAndIgnition(onIgnite = onComplete)
-                }
-            }
-        }
-
-        // Bottom Controls: Material 3 Spring Pill Indicators & Actions
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            // Back Button
-            if (pagerState.currentPage > 0) {
-                IconButton(
-                    onClick = {
-                        coroutineScope.launch {
-                            pagerState.animateScrollToPage(pagerState.currentPage - 1)
-                        }
-                    },
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowBack,
-                        contentDescription = "Previous Slide",
-                        tint = HearWayPalette.TextPrimary
-                    )
-                }
-            } else {
-                Spacer(modifier = Modifier.size(44.dp))
-            }
-
-            // Expanding Pill Page Indicators
+            // Top Bar: HearWay Shield Brand Identity, Step Counter & Skip
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                repeat(ONBOARDING_PAGE_COUNT) { index ->
-                    val isSelected = pagerState.currentPage == index
-                    val pillWidth by animateDpAsState(
-                        targetValue = if (isSelected) 24.dp else 7.dp,
-                        animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f),
-                        label = "pillWidth"
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_hearway_logo),
+                        contentDescription = "HearWay Shield Logo",
+                        modifier = Modifier.size(36.dp)
                     )
-                    val pillColor by animateColorAsState(
-                        targetValue = if (isSelected) HearWayPalette.BrandBlue else Color(0xFFCBD5E1),
-                        animationSpec = tween(durationMillis = 200),
-                        label = "pillColor"
-                    )
-                    Box(
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "HEARWAY",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFFF8FAFC),
+                            letterSpacing = 1.6.sp
+                        )
+                        Text(
+                            text = "Step ${pagerState.currentPage + 1} of $ONBOARDING_PAGE_COUNT",
+                            fontSize = 10.5.sp,
+                            color = Color(0xFF94A3B8),
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                if (pagerState.currentPage < ONBOARDING_PAGE_COUNT - 1) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.White.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                         modifier = Modifier
-                            .height(7.dp)
-                            .width(pillWidth)
-                            .clip(CircleShape)
-                            .background(pillColor)
-                    )
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { onSkip() }
+                    ) {
+                        Text(
+                            text = "Skip",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFE2E8F0),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 
-            // Next / Done Button
-            if (pagerState.currentPage < ONBOARDING_PAGE_COUNT - 1) {
-                Button(
-                    onClick = {
-                        coroutineScope.launch {
-                            pagerState.animateScrollToPage(pagerState.currentPage + 1)
+            // Fluid Parallax Horizontal Pager with Elevated Interactive Card
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) { page ->
+                val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                    .coerceIn(-1f, 1f)
+                val absOffset = abs(pageOffset)
+                val cardScale = 1f - (absOffset * 0.065f)
+                val cardAlpha = 1f - (absOffset * 0.45f)
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .graphicsLayer {
+                            scaleX = cardScale
+                            scaleY = cardScale
+                            alpha = cardAlpha
+                            translationX = pageOffset * 28f
                         }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = HearWayPalette.BrandBlue),
-                    modifier = Modifier.height(44.dp)
                 ) {
-                    Text("Next", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.Default.ArrowForward,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Card(
+                        shape = RoundedCornerShape(26.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xF7F8FAFC)),
+                        border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.28f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 18.dp, vertical = 14.dp)
+                                .verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            when (page) {
+                                0 -> Slide1WelcomeAegisRadar()
+                                1 -> Slide2FourPillarConsensus()
+                                2 -> Slide3PassiveImuTelemetry()
+                                3 -> Slide4V2vSafetyMesh()
+                                4 -> Slide5BilingualVoiceNlu()
+                                5 -> Slide6DualCockpitProfiles()
+                                6 -> Slide7OfflineCorridorCaching()
+                                7 -> Slide8NavigationVsFreeCruise()
+                                8 -> Slide9PrivacyAndIgnition(onIgnite = onComplete)
+                            }
+                        }
+                    }
                 }
-            } else {
-                Spacer(modifier = Modifier.size(44.dp))
+            }
+
+            // Fluid Bottom Dock: Expanding Spring Pills + Full-Width Pill CTA
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                ) {
+                    repeat(ONBOARDING_PAGE_COUNT) { index ->
+                        val isSelected = pagerState.currentPage == index
+                        val pillWidth by animateDpAsState(
+                            targetValue = if (isSelected) 26.dp else 7.dp,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+                            label = "pillWidth"
+                        )
+                        val pillColor by animateColorAsState(
+                            targetValue = if (isSelected) activeAccent else Color.White.copy(alpha = 0.26f),
+                            animationSpec = tween(durationMillis = 220),
+                            label = "pillColor"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .height(6.dp)
+                                .width(pillWidth)
+                                .clip(CircleShape)
+                                .background(pillColor)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AnimatedVisibility(visible = pagerState.currentPage > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    coroutineScope.launch {
+                                        pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                                    }
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowBack,
+                                    contentDescription = "Previous Slide",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    val isLastPage = pagerState.currentPage == ONBOARDING_PAGE_COUNT - 1
+                    Button(
+                        onClick = {
+                            if (isLastPage) {
+                                onComplete()
+                            } else {
+                                coroutineScope.launch {
+                                    pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(26.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = activeAccent),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                    ) {
+                        Text(
+                            text = if (isLastPage) "Finish & Ignite Cockpit" else "Next",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp,
+                            color = Color.White
+                        )
+                        if (!isLastPage) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Default.ArrowForward,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -395,7 +522,7 @@ private fun Slide1WelcomeAegisRadar() {
         horizontalArrangement = Arrangement.SpaceEvenly
     ) {
         LegendDot(color = Color(0xFFEF4444), label = "P1 Crater")
-        LegendDot(color = Color(0xFFF59E0B), label = "Speed Cam")
+        LegendDot(color = Color(0xFFF59E0B), label = "Caution Zone")
         LegendDot(color = Color(0xFF10B981), label = "V2V Peer")
     }
 }
