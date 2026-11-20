@@ -379,4 +379,52 @@ class HearWayCoreAlgorithmsTest {
         )
         assertEquals("AHEAD", dto.relativePosition)
     }
+
+    @Test
+    fun `dense fog weather advisory warns of severe visibility and expands radar`() {
+        val fogRisk = ZeroTouchAnomalyAndV2vEngine.evaluateWeatherAdvisory(
+            precipMm = 0.0,
+            weatherCode = 45,
+            visibilityMeters = 280,
+            windSpeedKmh = 8f
+        )
+        assertTrue(fogRisk.isSevereVisibility)
+        assertTrue(fogRisk.radarMultiplier >= 1.5)
+        assertTrue(fogRisk.spokenAdvisory?.contains("Severe visibility", ignoreCase = true) == true)
+    }
+
+    @Test
+    fun `toll plaza and heavy traffic jam ahead detectors fire within 1 to 2 km lookahead`() {
+        val tollAlertCar = com.quantamspark.hearway.core.navigation.HighwayCorridorAdvisoryEngine.detectUpcomingTollPlaza(
+            carLat = 30.7530,
+            carLon = 76.6215,
+            routeTolls = com.quantamspark.hearway.core.navigation.HighwayCorridorAdvisoryEngine.OFFLINE_INDIAN_TOLL_PLAZAS,
+            isTwoWheeler = false
+        )
+        assertTrue("Toll plaza ~1.2km away should trigger alert", tollAlertCar != null)
+        assertTrue(tollAlertCar!!.spokenAlert.contains("FASTag", ignoreCase = true))
+
+        val route = com.quantamspark.hearway.core.navigation.ComputedHighwayRoute(
+            originName = "Chandigarh",
+            destinationName = "Ludhiana",
+            primaryHighwayCode = "NH-5",
+            totalDistanceMeters = 14_200.0,
+            totalDurationSeconds = 1080.0,
+            polylineCoordinates = listOf(Pair(30.7080, 76.7410), Pair(30.7220, 76.7180)),
+            trafficSegments = listOf(
+                com.quantamspark.hearway.core.navigation.TrafficRouteSegment(
+                    coordinates = listOf(Pair(30.7220, 76.7180), Pair(30.7365, 76.6920)),
+                    congestionLevel = com.quantamspark.hearway.core.navigation.RouteCongestionLevel.HEAVY_CONGESTION
+                )
+            ),
+            steps = emptyList()
+        )
+        val jamAlert = com.quantamspark.hearway.core.navigation.HighwayCorridorAdvisoryEngine.detectTrafficJamAhead(
+            carLat = 30.7130,
+            carLon = 76.7310,
+            route = route
+        )
+        assertTrue("Heavy traffic jam ~1.6km ahead should trigger alert", jamAlert != null)
+        assertTrue(jamAlert!!.spokenAlert.contains("Heavy traffic jam", ignoreCase = true))
+    }
 }

@@ -71,16 +71,26 @@ fun DemoSimulationLabScreen(
     onClearAllPins: () -> Unit,
     onToggleCsvRecording: () -> Unit
 ) {
+    val isNight = uiState.nightModeOledEnabled
+    val screenBg = if (isNight) Color(0xFF050810) else Color(0xFFF8FAFC)
+    val cardBg = if (isNight) Color(0xFF0B1120) else Color.White
+    val subtleSurfaceBg = if (isNight) Color(0xFF111827) else Color(0xFFF1F5F9)
+    val cardBorderColor = if (isNight) Color(0xFF1E293B) else Color(0xFFE2E8F0)
+    val primaryText = if (isNight) Color(0xFFE2E8F0) else HearWayPalette.TextPrimary
+    val secondaryText = if (isNight) Color(0xFF94A3B8) else HearWayPalette.TextSecondary
+    val accentBlue = if (isNight) Color(0xFF0369A1) else HearWayPalette.BrandBlue
+    val highlightBlue = if (isNight) Color(0xFF38BDF8) else HearWayPalette.BrandBlue
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF8FAFC))
+            .background(screenBg)
     ) {
         // Top App Bar
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = Color.White,
-            shadowElevation = 3.dp
+            color = cardBg,
+            shadowElevation = if (isNight) 0.dp else 3.dp
         ) {
             Column(
                 modifier = Modifier
@@ -100,7 +110,7 @@ fun DemoSimulationLabScreen(
                             Icon(
                                 imageVector = Icons.Default.ArrowBack,
                                 contentDescription = "Back to Navigation",
-                                tint = HearWayPalette.TextPrimary
+                                tint = primaryText
                             )
                         }
                         Spacer(modifier = Modifier.width(6.dp))
@@ -109,7 +119,7 @@ fun DemoSimulationLabScreen(
                                 Icon(
                                     imageVector = Icons.Default.Science,
                                     contentDescription = null,
-                                    tint = HearWayPalette.BrandBlue,
+                                    tint = highlightBlue,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -117,26 +127,34 @@ fun DemoSimulationLabScreen(
                                     text = "Simulation & Demo Lab",
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = HearWayPalette.TextPrimary
+                                    color = primaryText
                                 )
                             }
                             Text(
                                 text = "Highway Telemetry, IMU & Voice Fuzzer",
                                 fontSize = 12.sp,
-                                color = HearWayPalette.TextSecondary
+                                color = secondaryText
                             )
                         }
                     }
 
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (uiState.isAutoDriveDemoRunning) Color(0xFFDCFCE7) else Color(0xFFF1F5F9)
+                        color = when {
+                            uiState.isAutoDriveDemoRunning && isNight -> Color(0xFF064E3B)
+                            uiState.isAutoDriveDemoRunning -> Color(0xFFDCFCE7)
+                            else -> subtleSurfaceBg
+                        }
                     ) {
                         Text(
                             text = if (uiState.isAutoDriveDemoRunning) "● SIM RUNNING" else "STANDBY",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (uiState.isAutoDriveDemoRunning) Color(0xFF15803D) else Color(0xFF64748B),
+                            color = when {
+                                uiState.isAutoDriveDemoRunning && isNight -> Color(0xFF34D399)
+                                uiState.isAutoDriveDemoRunning -> Color(0xFF15803D)
+                                else -> secondaryText
+                            },
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
@@ -156,6 +174,7 @@ fun DemoSimulationLabScreen(
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
+                border = if (isNight) androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E293B)) else null,
                 elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -174,14 +193,14 @@ fun DemoSimulationLabScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "View simulated driving in Google Maps-grade HUD",
+                            text = "View simulated driving in clean highway HUD",
                             color = Color(0xFF94A3B8),
                             fontSize = 12.5.sp
                         )
                     }
                     Button(
                         onClick = onLaunchCockpit,
-                        colors = ButtonDefaults.buttonColors(containerColor = HearWayPalette.BrandBlue),
+                        colors = ButtonDefaults.buttonColors(containerColor = accentBlue),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.height(44.dp)
                     ) {
@@ -199,8 +218,8 @@ fun DemoSimulationLabScreen(
             // Section 1: Auto-Drive Playback Controller
             Card(
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -213,7 +232,7 @@ fun DemoSimulationLabScreen(
                             Icon(
                                 imageVector = Icons.Default.Speed,
                                 contentDescription = null,
-                                tint = HearWayPalette.BrandBlue,
+                                tint = highlightBlue,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -221,18 +240,18 @@ fun DemoSimulationLabScreen(
                                 text = "Auto-Drive Highway Playback",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = HearWayPalette.TextPrimary
+                                color = primaryText
                             )
                         }
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFFEFF6FF)
+                            color = if (isNight) Color(0xFF1E293B) else Color(0xFFEFF6FF)
                         ) {
                             Text(
                                 text = "72 km/h Sim Speed",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = HearWayPalette.BrandBlue,
+                                color = highlightBlue,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
@@ -243,7 +262,7 @@ fun DemoSimulationLabScreen(
                     Text(
                         text = "Corridor: ${uiState.activeRoute.originName} to ${uiState.activeRoute.destinationName} (${uiState.activeRoute.primaryHighwayCode})",
                         fontSize = 13.sp,
-                        color = HearWayPalette.TextSecondary
+                        color = secondaryText
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -256,12 +275,12 @@ fun DemoSimulationLabScreen(
                             text = "Remaining: ${uiState.remainingDistanceKm} • ${uiState.remainingEtaMinutes} min ETA",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = HearWayPalette.TextPrimary
+                            color = primaryText
                         )
                         Text(
                             text = "Snap: ${uiState.carLat.toString().take(7)}, ${uiState.carLon.toString().take(7)}",
                             fontSize = 11.sp,
-                            color = Color(0xFF64748B)
+                            color = secondaryText
                         )
                     }
 
@@ -294,8 +313,8 @@ fun DemoSimulationLabScreen(
             // Section 2: 3D Gravity-Normalized IMU Jolt Injector
             Card(
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -308,17 +327,17 @@ fun DemoSimulationLabScreen(
                             text = "3D Gravity IMU Jolt Injector",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            color = HearWayPalette.TextPrimary
+                            color = primaryText
                         )
                         Surface(
                             shape = RoundedCornerShape(4.dp),
-                            color = Color(0xFFFEF3C7)
+                            color = if (isNight) Color(0xFF451A03) else Color(0xFFFEF3C7)
                         ) {
                             Text(
                                 text = String.format("Live: %.2f g", uiState.liveVerticalGForce),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFB45309),
+                                color = if (isNight) Color(0xFFFBBF24) else Color(0xFFB45309),
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
@@ -329,7 +348,7 @@ fun DemoSimulationLabScreen(
                     Text(
                         text = "Projects acceleration vector onto gravity unit vector (a · ĝ). Injects a 2.8g pothole anomaly to test spatial consensus and auto-tagging.",
                         fontSize = 12.5.sp,
-                        color = HearWayPalette.TextSecondary
+                        color = secondaryText
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -351,7 +370,7 @@ fun DemoSimulationLabScreen(
                         uiState.lastAutoDetectedJoltBanner?.let { banner ->
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFFFEF3C7),
+                                color = if (isNight) Color(0xFF451A03) else Color(0xFFFEF3C7),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 10.dp)
@@ -360,7 +379,7 @@ fun DemoSimulationLabScreen(
                                     text = banner,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF92400E),
+                                    color = if (isNight) Color(0xFFFDE68A) else Color(0xFF92400E),
                                     modifier = Modifier.padding(10.dp)
                                 )
                             }
@@ -372,8 +391,8 @@ fun DemoSimulationLabScreen(
             // Section 3: Bilingual Voice NLU & Alert Simulator
             Card(
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -381,7 +400,7 @@ fun DemoSimulationLabScreen(
                         text = "Voice NLU & Bilingual Alerts",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = HearWayPalette.TextPrimary
+                        color = primaryText
                     )
 
                     Spacer(modifier = Modifier.height(6.dp))
@@ -389,7 +408,7 @@ fun DemoSimulationLabScreen(
                     Text(
                         text = "Test Hindi/Hinglish speech recognition: 'Khadda', 'Breaker', 'Paani', 'Confirm'.",
                         fontSize = 12.5.sp,
-                        color = HearWayPalette.TextSecondary
+                        color = secondaryText
                     )
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -405,7 +424,7 @@ fun DemoSimulationLabScreen(
                                 .height(46.dp),
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (uiState.voiceListenStatus.isListening) Color(0xFFEF4444) else HearWayPalette.BrandBlue
+                                containerColor = if (uiState.voiceListenStatus.isListening) Color(0xFFEF4444) else accentBlue
                             )
                         ) {
                             Icon(
@@ -426,20 +445,21 @@ fun DemoSimulationLabScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(46.dp),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Mic,
                                 contentDescription = null,
                                 modifier = Modifier.size(14.dp),
-                                tint = HearWayPalette.BrandBlue
+                                tint = highlightBlue
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "Sim: \"Khadda 200m\"",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = HearWayPalette.BrandBlue
+                                color = highlightBlue
                             )
                         }
                     }
@@ -447,7 +467,7 @@ fun DemoSimulationLabScreen(
                     if (uiState.liveVoiceTranscript.isNotBlank() || uiState.lastVoiceTagResultBanner != null) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFF1F5F9),
+                            color = subtleSurfaceBg,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 10.dp)
@@ -460,7 +480,7 @@ fun DemoSimulationLabScreen(
                                 },
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = HearWayPalette.TextPrimary,
+                                color = primaryText,
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
@@ -471,8 +491,8 @@ fun DemoSimulationLabScreen(
             // Section 4: Driver Monitoring (DMS) State Fuzzer
             Card(
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -485,17 +505,27 @@ fun DemoSimulationLabScreen(
                             text = "Driver Monitoring System (DMS)",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            color = HearWayPalette.TextPrimary
+                            color = primaryText
                         )
                         Surface(
                             shape = RoundedCornerShape(4.dp),
-                            color = if (uiState.dmsStatus.isWarning) Color(0xFFFEE2E2) else Color(0xFFDCFCE7)
+                            color = when {
+                                uiState.dmsStatus.isWarning && isNight -> Color(0xFF450A0A)
+                                uiState.dmsStatus.isWarning -> Color(0xFFFEE2E2)
+                                isNight -> Color(0xFF064E3B)
+                                else -> Color(0xFFDCFCE7)
+                            }
                         ) {
                             Text(
                                 text = uiState.dmsStatus.label,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (uiState.dmsStatus.isWarning) Color(0xFFDC2626) else Color(0xFF15803D),
+                                color = when {
+                                    uiState.dmsStatus.isWarning && isNight -> Color(0xFFF87171)
+                                    uiState.dmsStatus.isWarning -> Color(0xFFDC2626)
+                                    isNight -> Color(0xFF34D399)
+                                    else -> Color(0xFF15803D)
+                                },
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
@@ -506,7 +536,7 @@ fun DemoSimulationLabScreen(
                     Text(
                         text = "Cycles eye-aspect ratio (EAR) and mouth-aspect ratio (MAR) states to test high-priority fatigue voice alerts and 42°C thermal cutoffs.",
                         fontSize = 12.5.sp,
-                        color = HearWayPalette.TextSecondary
+                        color = secondaryText
                     )
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -517,7 +547,7 @@ fun DemoSimulationLabScreen(
                             .fillMaxWidth()
                             .height(46.dp),
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF475569))
+                        colors = ButtonDefaults.buttonColors(containerColor = if (isNight) Color(0xFF334155) else Color(0xFF475569))
                     ) {
                         Icon(imageVector = Icons.Default.Refresh, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
@@ -529,8 +559,9 @@ fun DemoSimulationLabScreen(
             // Section 5: V2V Mesh Telemetry & Test Corridor Management
             Card(
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor),
+                elevation = CardDefaults.cardElevation(defaultElevation = if (isNight) 0.dp else 2.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -538,7 +569,7 @@ fun DemoSimulationLabScreen(
                         text = "V2V Mesh & Corridor Data Control",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = HearWayPalette.TextPrimary
+                        color = primaryText
                     )
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -549,7 +580,11 @@ fun DemoSimulationLabScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (uiState.isBroadcastingLearnerMode) Color(0xFFEDE9FE) else Color(0xFFF1F5F9),
+                            color = when {
+                                uiState.isBroadcastingLearnerMode && isNight -> Color(0xFF2E1065)
+                                uiState.isBroadcastingLearnerMode -> Color(0xFFEDE9FE)
+                                else -> subtleSurfaceBg
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable { onToggleLearnerMode() }
@@ -561,7 +596,11 @@ fun DemoSimulationLabScreen(
                                 Icon(
                                     imageVector = Icons.Default.School,
                                     contentDescription = null,
-                                    tint = if (uiState.isBroadcastingLearnerMode) Color(0xFF7C3AED) else Color(0xFF64748B),
+                                    tint = if (uiState.isBroadcastingLearnerMode) {
+                                        if (isNight) Color(0xFFC4B5FD) else Color(0xFF7C3AED)
+                                    } else {
+                                        secondaryText
+                                    },
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -569,14 +608,18 @@ fun DemoSimulationLabScreen(
                                     text = if (uiState.isBroadcastingLearnerMode) "Learner ON" else "Learner Beacon",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (uiState.isBroadcastingLearnerMode) Color(0xFF7C3AED) else Color(0xFF1E293B)
+                                    color = if (uiState.isBroadcastingLearnerMode) {
+                                        if (isNight) Color(0xFFC4B5FD) else Color(0xFF7C3AED)
+                                    } else {
+                                        primaryText
+                                    }
                                 )
                             }
                         }
 
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFFF1F5F9),
+                            color = subtleSurfaceBg,
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable { onRestoreNh5Corridor() }
@@ -588,7 +631,7 @@ fun DemoSimulationLabScreen(
                                 Icon(
                                     imageVector = Icons.Default.Refresh,
                                     contentDescription = null,
-                                    tint = HearWayPalette.BrandBlue,
+                                    tint = highlightBlue,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -596,7 +639,7 @@ fun DemoSimulationLabScreen(
                                     text = "Restore NH-5",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = HearWayPalette.BrandBlue
+                                    color = highlightBlue
                                 )
                             }
                         }
@@ -610,7 +653,11 @@ fun DemoSimulationLabScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (uiState.isCsvDatasetLogging) Color(0xFFFEE2E2) else Color(0xFFF1F5F9),
+                            color = when {
+                                uiState.isCsvDatasetLogging && isNight -> Color(0xFF450A0A)
+                                uiState.isCsvDatasetLogging -> Color(0xFFFEE2E2)
+                                else -> subtleSurfaceBg
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable { onToggleCsvRecording() }
@@ -622,7 +669,11 @@ fun DemoSimulationLabScreen(
                                 Icon(
                                     imageVector = if (uiState.isCsvDatasetLogging) Icons.Default.Pause else Icons.Default.PlayArrow,
                                     contentDescription = null,
-                                    tint = if (uiState.isCsvDatasetLogging) Color(0xFFDC2626) else Color(0xFF64748B),
+                                    tint = if (uiState.isCsvDatasetLogging) {
+                                        if (isNight) Color(0xFFF87171) else Color(0xFFDC2626)
+                                    } else {
+                                        secondaryText
+                                    },
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -630,14 +681,18 @@ fun DemoSimulationLabScreen(
                                     text = if (uiState.isCsvDatasetLogging) "Stop CSV (${uiState.csvLoggedSamplesCount})" else "50Hz ML Logger",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (uiState.isCsvDatasetLogging) Color(0xFFDC2626) else Color(0xFF1E293B)
+                                    color = if (uiState.isCsvDatasetLogging) {
+                                        if (isNight) Color(0xFFF87171) else Color(0xFFDC2626)
+                                    } else {
+                                        primaryText
+                                    }
                                 )
                             }
                         }
 
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFFFEF2F2),
+                            color = if (isNight) Color(0xFF450A0A) else Color(0xFFFEF2F2),
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable { onClearAllPins() }
@@ -649,7 +704,7 @@ fun DemoSimulationLabScreen(
                                 Icon(
                                     imageVector = Icons.Default.Delete,
                                     contentDescription = null,
-                                    tint = HearWayPalette.ThreatRed,
+                                    tint = if (isNight) Color(0xFFF87171) else HearWayPalette.ThreatRed,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -657,7 +712,7 @@ fun DemoSimulationLabScreen(
                                     text = "Wipe Pins DB",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = HearWayPalette.ThreatRed
+                                    color = if (isNight) Color(0xFFF87171) else HearWayPalette.ThreatRed
                                 )
                             }
                         }

@@ -123,7 +123,8 @@ class MainActivity : ComponentActivity() {
         OfflineOutboxSyncWorker.enqueueWhenNetworkAvailable(applicationContext)
 
         setContent {
-            HearWayTheme(darkTheme = false) {
+            val uiState by viewModel.uiState.collectAsState()
+            HearWayTheme(darkTheme = uiState.nightModeOledEnabled) {
                 HearWayGoogleMapsRoot(
                     viewModel = viewModel,
                     liveCameraDmsAnalyzer = liveCameraDmsAnalyzer
@@ -251,6 +252,7 @@ fun HearWayGoogleMapsRoot(
                     onStartFreeRide = { viewModel.startFreeRideNavigation() },
                     onToggleFreeRideMode = { viewModel.toggleFreeRideMode(it) },
                     onSelectVehicleProfile = { viewModel.setVehicleProfile(it) },
+                    onToggleNightMode = { viewModel.toggleNightModeOled(it) },
                     onOpenDemoLab = { viewModel.openDemoSimulationLab() },
                     onOpenAndroidAutoHeadUnit = { viewModel.openAndroidAutoHeadUnitPreview() },
                     onToggleLearnerMode = { viewModel.toggleLearnerBroadcastMode() },
@@ -351,6 +353,12 @@ fun HearWayGoogleMapsRoot(
                             Toast.LENGTH_SHORT
                         ).show()
                     },
+                    onToggleNightMode = { enabled ->
+                        viewModel.toggleNightModeOled(enabled)
+                    },
+                    onToggleLearnerMode = { viewModel.toggleLearnerBroadcastMode() },
+                    onOpenAndroidAutoHeadUnit = { viewModel.openAndroidAutoHeadUnitPreview() },
+                    onOpenDemoLab = { viewModel.openDemoSimulationLab() },
                     onToggleCameraDms = { viewModel.toggleCameraDms(it) },
                     onToggleAudio = { viewModel.toggleAudioAlerts(it) },
                     onToggleOffline = { viewModel.toggleOfflineMode(it) },
@@ -383,6 +391,7 @@ fun HearWayGoogleMapsRoot(
             InteractiveDestinationSearchModal(
                 query = uiState.searchQuery,
                 suggestions = uiState.searchSuggestions,
+                isNightMode = uiState.nightModeOledEnabled,
                 onQueryChanged = { viewModel.onSearchQueryChanged(it) },
                 onSelectPlace = { place ->
                     viewModel.selectDestinationAndPreCache(place)
@@ -429,6 +438,7 @@ fun HearWayGoogleMapsRoot(
             ReportAnomalyAndV2vModal(
                 targetLat = uiState.pendingReportLat,
                 targetLon = uiState.pendingReportLon,
+                isNightMode = uiState.nightModeOledEnabled,
                 onClose = { viewModel.closeReportSheet() },
                 onSubmitSurfaceHazard = { tier, details ->
                     viewModel.submitNewHazardReport(tier, details)
@@ -449,6 +459,7 @@ fun HearWayGoogleMapsRoot(
             exit = fadeOut()
         ) {
             FirstLaunchSafetyAndPrivacyConsentOverlay(
+                isNightMode = uiState.nightModeOledEnabled,
                 onAccept = { viewModel.acceptPrivacyConsent() }
             )
         }
@@ -457,8 +468,15 @@ fun HearWayGoogleMapsRoot(
 
 @Composable
 fun FirstLaunchSafetyAndPrivacyConsentOverlay(
+    isNightMode: Boolean = false,
     onAccept: () -> Unit
 ) {
+    val cardBg = if (isNightMode) Color(0xFF0B1120) else Color.White
+    val cardBorder = if (isNightMode) androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E293B)) else null
+    val primaryText = if (isNightMode) Color(0xFFE2E8F0) else HearWayPalette.TextPrimary
+    val secondaryText = if (isNightMode) Color(0xFF94A3B8) else HearWayPalette.TextSecondary
+    val accentBlue = if (isNightMode) Color(0xFF0369A1) else HearWayPalette.BrandBlue
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -468,7 +486,8 @@ fun FirstLaunchSafetyAndPrivacyConsentOverlay(
     ) {
         Card(
             shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(containerColor = cardBg),
+            border = cardBorder,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(22.dp)) {
@@ -476,7 +495,7 @@ fun FirstLaunchSafetyAndPrivacyConsentOverlay(
                     Icon(
                         imageVector = Icons.Default.Warning,
                         contentDescription = null,
-                        tint = HearWayPalette.BrandBlue,
+                        tint = if (isNightMode) Color(0xFF38BDF8) else HearWayPalette.BrandBlue,
                         modifier = Modifier.size(28.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
@@ -484,7 +503,7 @@ fun FirstLaunchSafetyAndPrivacyConsentOverlay(
                         text = "HearWay Driver Safety & Privacy",
                         fontSize = 19.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = HearWayPalette.TextPrimary
+                        color = primaryText
                     )
                 }
 
@@ -502,14 +521,14 @@ fun FirstLaunchSafetyAndPrivacyConsentOverlay(
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
-                            tint = Color(0xFF16A34A),
+                            tint = if (isNightMode) Color(0xFF34D399) else Color(0xFF16A34A),
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = bullet,
                             fontSize = 13.sp,
-                            color = HearWayPalette.TextSecondary
+                            color = secondaryText
                         )
                     }
                 }
@@ -522,7 +541,7 @@ fun FirstLaunchSafetyAndPrivacyConsentOverlay(
                         .fillMaxWidth()
                         .height(52.dp),
                     shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = HearWayPalette.BrandBlue)
+                    colors = ButtonDefaults.buttonColors(containerColor = accentBlue)
                 ) {
                     Text(
                         text = "Agree & Start Safe Navigation",

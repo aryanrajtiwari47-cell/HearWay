@@ -36,12 +36,14 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MyLocation
@@ -184,6 +186,7 @@ fun Stage1DestinationAndPreCacheOverlay(
     onStartFreeRide: () -> Unit = {},
     onToggleFreeRideMode: (Boolean) -> Unit = {},
     onSelectVehicleProfile: (VehicleProfile) -> Unit = {},
+    onToggleNightMode: (Boolean) -> Unit = {},
     onOpenDemoLab: () -> Unit,
     onOpenAndroidAutoHeadUnit: () -> Unit,
     onToggleLearnerMode: () -> Unit,
@@ -205,8 +208,15 @@ fun Stage1DestinationAndPreCacheOverlay(
         label = "sheetHeight"
     )
 
+    val isNight = uiState.nightModeOledEnabled
+    val cardBg = if (isNight) Color(0xFF0B1120) else Color.White
+    val cardBorder = if (isNight) BorderStroke(1.dp, Color(0xFF1E293B)) else null
+    val primaryText = if (isNight) Color(0xFFE2E8F0) else HearWayPalette.TextPrimary
+    val secondaryText = if (isNight) Color(0xFF94A3B8) else HearWayPalette.TextSecondary
+    val accentBlue = if (isNight) Color(0xFF0369A1) else HearWayPalette.BrandBlue
+
     Box(modifier = Modifier.fillMaxSize()) {
-        // Top Floating Google Maps Style Search Bar & Quick Action Chips
+        // Top Floating Search Bar & Clean 3-Chip Strip
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -219,7 +229,8 @@ fun Stage1DestinationAndPreCacheOverlay(
                     .clip(RoundedCornerShape(16.dp))
                     .clickable { onOpenDestinationSearch() },
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = cardBorder,
                 elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
             ) {
                 Row(
@@ -235,16 +246,16 @@ fun Stage1DestinationAndPreCacheOverlay(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(HearWayPalette.BrandBlueLight),
+                                .background(if (isNight) Color(0xFF1E293B) else HearWayPalette.BrandBlueLight),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (uiState.isFreeRideMode) Icons.Default.Explore else Icons.Default.Directions,
                                 contentDescription = null,
-                                tint = HearWayPalette.BrandBlue,
-                                modifier = Modifier.size(22.dp)
+                                tint = if (isNight) Color(0xFF38BDF8) else HearWayPalette.BrandBlue,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 
@@ -252,17 +263,17 @@ fun Stage1DestinationAndPreCacheOverlay(
 
                         Column {
                             Text(
-                                text = if (uiState.isFreeRideMode) "MODE: FREE RIDE CRUISE" else "WHERE TO? (HIGHWAY NAVIGATION)",
+                                text = if (uiState.isFreeRideMode) "FREE CRUISE RADAR" else "WHERE TO?",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (uiState.isFreeRideMode) Color(0xFF047857) else HearWayPalette.BrandBlue,
-                                letterSpacing = 0.5.sp
+                                color = if (uiState.isFreeRideMode) Color(0xFF10B981) else (if (isNight) Color(0xFF38BDF8) else HearWayPalette.BrandBlue),
+                                letterSpacing = 0.6.sp
                             )
                             Text(
-                                text = if (uiState.isFreeRideMode) "Free Cruise • Open Spatial Radar" else uiState.activeRoute.destinationName,
-                                fontSize = 15.sp,
+                                text = if (uiState.isFreeRideMode) "Open Spatial Radar Active" else uiState.activeRoute.destinationName,
+                                fontSize = 14.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = HearWayPalette.TextPrimary,
+                                color = primaryText,
                                 maxLines = 1
                             )
                         }
@@ -271,23 +282,34 @@ fun Stage1DestinationAndPreCacheOverlay(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = onOpenDestinationSearch,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Search,
                                 contentDescription = "Search",
-                                tint = HearWayPalette.BrandBlue
+                                tint = if (isNight) Color(0xFF38BDF8) else HearWayPalette.BrandBlue
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { onToggleNightMode(!isNight) },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isNight) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = if (isNight) "Switch to Light Theme" else "Switch to OLED Dark Theme",
+                                tint = if (isNight) Color(0xFFFBBF24) else Color(0xFF475569)
                             )
                         }
 
                         IconButton(
                             onClick = onOpenSettings,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Tune,
                                 contentDescription = "Settings",
-                                tint = HearWayPalette.TextPrimary
+                                tint = primaryText
                             )
                         }
                     }
@@ -296,46 +318,22 @@ fun Stage1DestinationAndPreCacheOverlay(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Highway Quick Status & Mode Strip
+            // Clean 3-Chip Primary Strip (Car/Rider, Free Cruise, Weather)
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Free Ride Mode Toggle Chip
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (uiState.isFreeRideMode) Color(0xFFDCFCE7) else Color.White,
-                    shadowElevation = 1.dp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onToggleFreeRideMode(!uiState.isFreeRideMode) }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Explore,
-                            contentDescription = null,
-                            tint = if (uiState.isFreeRideMode) Color(0xFF15803D) else HearWayPalette.TextPrimary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (uiState.isFreeRideMode) "Free Cruise (Active)" else "Free Cruise Mode",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (uiState.isFreeRideMode) Color(0xFF15803D) else HearWayPalette.TextPrimary
-                        )
-                    }
-                }
-
-                // 2-Wheeler Rider Mode Quick Chip
                 val isRider = uiState.vehicleProfile == VehicleProfile.TWO_WHEELER
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = if (isRider) Color(0xFFFEF3C7) else Color.White,
+                    color = when {
+                        isRider && isNight -> Color(0xFF451A03)
+                        isRider -> Color(0xFFFEF3C7)
+                        isNight -> Color(0xFF0B1120)
+                        else -> Color.White
+                    },
+                    border = if (isNight) BorderStroke(1.dp, if (isRider) Color(0xFFD97706) else Color(0xFF1E293B)) else null,
                     shadowElevation = 1.dp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
@@ -350,78 +348,64 @@ fun Stage1DestinationAndPreCacheOverlay(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.TwoWheeler,
+                            imageVector = if (isRider) Icons.Default.TwoWheeler else Icons.Default.DirectionsCar,
                             contentDescription = null,
-                            tint = if (isRider) Color(0xFFB45309) else HearWayPalette.TextPrimary,
+                            tint = if (isRider) Color(0xFFF59E0B) else primaryText,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isRider) "Rider Mode (Active)" else "2-Wheeler Rider Mode",
+                            text = if (isRider) "2W Rider" else "4W Car",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isRider) Color(0xFFB45309) else HearWayPalette.TextPrimary
+                            color = if (isRider) Color(0xFFFBBF24) else primaryText
                         )
                     }
                 }
 
-                // Dedicated Demo & Simulation Mode Lab Button
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFF0F172A),
+                    color = when {
+                        uiState.isFreeRideMode && isNight -> Color(0xFF064E3B)
+                        uiState.isFreeRideMode -> Color(0xFFDCFCE7)
+                        isNight -> Color(0xFF0B1120)
+                        else -> Color.White
+                    },
+                    border = if (isNight) BorderStroke(1.dp, if (uiState.isFreeRideMode) Color(0xFF10B981) else Color(0xFF1E293B)) else null,
+                    shadowElevation = 1.dp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { onOpenDemoLab() }
+                        .clickable { onToggleFreeRideMode(!uiState.isFreeRideMode) }
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Science,
+                            imageVector = Icons.Default.Explore,
                             contentDescription = null,
-                            tint = Color(0xFF38BDF8),
+                            tint = if (uiState.isFreeRideMode) Color(0xFF34D399) else primaryText,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Simulation Lab",
+                            text = "Free Cruise",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = if (uiState.isFreeRideMode) Color(0xFF34D399) else primaryText
                         )
                     }
                 }
 
-                // Active Route Corridor Tag
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFFEFF6FF)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(HearWayPalette.BrandBlue)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "${uiState.activeRoute.primaryHighwayCode} Corridor",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = HearWayPalette.BrandBlue
-                        )
-                    }
-                }
-
-                // Weather Risk
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (uiState.weatherRisk.isWetOrFoggy) Color(0xFFFEF3C7) else Color.White,
+                    color = when {
+                        uiState.weatherRisk.isWetOrFoggy && isNight -> Color(0xFF7C2D12)
+                        uiState.weatherRisk.isWetOrFoggy -> Color(0xFFFEF3C7)
+                        isNight -> Color(0xFF0B1120)
+                        else -> Color.White
+                    },
+                    border = if (isNight) BorderStroke(1.dp, if (uiState.weatherRisk.isWetOrFoggy) Color(0xFFEA580C) else Color(0xFF1E293B)) else null,
                     shadowElevation = 1.dp
                 ) {
                     Row(
@@ -431,69 +415,15 @@ fun Stage1DestinationAndPreCacheOverlay(
                         Icon(
                             imageVector = Icons.Default.Cloud,
                             contentDescription = null,
-                            tint = if (uiState.weatherRisk.isWetOrFoggy) Color(0xFFB45309) else HearWayPalette.BrandBlue,
+                            tint = if (uiState.weatherRisk.isWetOrFoggy) Color(0xFFFDBA74) else Color(0xFF38BDF8),
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = uiState.weatherRisk.conditionSummary,
+                            text = uiState.weatherRisk.conditionSummary.substringBefore(" •"),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (uiState.weatherRisk.isWetOrFoggy) Color(0xFFB45309) else HearWayPalette.BrandBlue
-                        )
-                    }
-                }
-
-                // Learner Broadcast Toggle
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (uiState.isBroadcastingLearnerMode) Color(0xFFEDE9FE) else Color.White,
-                    shadowElevation = 1.dp,
-                    modifier = Modifier.clickable { onToggleLearnerMode() }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.School,
-                            contentDescription = null,
-                            tint = if (uiState.isBroadcastingLearnerMode) Color(0xFF7C3AED) else HearWayPalette.TextPrimary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (uiState.isBroadcastingLearnerMode) "Learner Beacon Active" else "Learner Beacon (L)",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (uiState.isBroadcastingLearnerMode) Color(0xFF7C3AED) else HearWayPalette.TextPrimary
-                        )
-                    }
-                }
-
-                // Android Auto DHU
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color.White,
-                    shadowElevation = 1.dp,
-                    modifier = Modifier.clickable { onOpenAndroidAutoHeadUnit() }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DirectionsCar,
-                            contentDescription = null,
-                            tint = HearWayPalette.BrandBlue,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Android Auto DHU",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = HearWayPalette.TextPrimary
+                            color = if (uiState.weatherRisk.isWetOrFoggy) Color(0xFFFDBA74) else primaryText
                         )
                     }
                 }
@@ -501,19 +431,21 @@ fun Stage1DestinationAndPreCacheOverlay(
         }
 
         // Map Floating Controls: Recenter, Layers, Voice Mic, and Report Hazard
-        // Positioned dynamically ABOVE the expandable bottom sheet to guarantee ZERO OVERLAP
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 16.dp, bottom = animatedSheetHeight + 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            val fabBg = if (isNight) Color(0xFF0B1120) else Color.White
             FloatingActionButton(
                 onClick = onRecenter,
                 shape = CircleShape,
-                containerColor = Color.White,
-                contentColor = HearWayPalette.TextPrimary,
-                modifier = Modifier.size(46.dp)
+                containerColor = fabBg,
+                contentColor = primaryText,
+                modifier = Modifier
+                    .size(46.dp)
+                    .then(if (isNight) Modifier.border(1.dp, Color(0xFF1E293B), CircleShape) else Modifier)
             ) {
                 Icon(imageVector = Icons.Default.MyLocation, contentDescription = "Your Location")
             }
@@ -521,9 +453,11 @@ fun Stage1DestinationAndPreCacheOverlay(
             FloatingActionButton(
                 onClick = onToggleLayerMenu,
                 shape = CircleShape,
-                containerColor = Color.White,
-                contentColor = HearWayPalette.BrandBlue,
-                modifier = Modifier.size(46.dp)
+                containerColor = fabBg,
+                contentColor = if (isNight) Color(0xFF38BDF8) else HearWayPalette.BrandBlue,
+                modifier = Modifier
+                    .size(46.dp)
+                    .then(if (isNight) Modifier.border(1.dp, Color(0xFF1E293B), CircleShape) else Modifier)
             ) {
                 Icon(imageVector = Icons.Default.Layers, contentDescription = "Map Layers")
             }
@@ -531,7 +465,7 @@ fun Stage1DestinationAndPreCacheOverlay(
             FloatingActionButton(
                 onClick = onStartVoiceTagging,
                 shape = CircleShape,
-                containerColor = if (uiState.voiceListenStatus.isListening) Color(0xFFEF4444) else Color(0xFF1D4ED8),
+                containerColor = if (uiState.voiceListenStatus.isListening) Color(0xFFDC2626) else accentBlue,
                 contentColor = Color.White,
                 modifier = Modifier.size(46.dp)
             ) {
@@ -541,11 +475,11 @@ fun Stage1DestinationAndPreCacheOverlay(
             FloatingActionButton(
                 onClick = onOpenReportSheet,
                 shape = CircleShape,
-                containerColor = Color(0xFFEA580C),
+                containerColor = if (isNight) Color(0xFF9A3412) else Color(0xFFEA580C),
                 contentColor = Color.White,
                 modifier = Modifier.size(46.dp)
             ) {
-                Icon(imageVector = Icons.Default.Warning, contentDescription = "Report Hazard Section", modifier = Modifier.size(20.dp))
+                Icon(imageVector = Icons.Default.Warning, contentDescription = "Report Hazard", modifier = Modifier.size(20.dp))
             }
         }
 
@@ -560,7 +494,8 @@ fun Stage1DestinationAndPreCacheOverlay(
         ) {
             Card(
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = cardBorder,
                 elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
                 modifier = Modifier.width(220.dp)
             ) {
@@ -569,14 +504,18 @@ fun Stage1DestinationAndPreCacheOverlay(
                         text = "Map View Options",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = HearWayPalette.TextSecondary,
+                        color = secondaryText,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                     HearWayMapLayerMode.values().forEach { mode ->
                         val selected = mode == uiState.mapLayerMode
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (selected) HearWayPalette.BrandBlueLight else Color.Transparent,
+                            color = when {
+                                selected && isNight -> Color(0xFF1E293B)
+                                selected -> HearWayPalette.BrandBlueLight
+                                else -> Color.Transparent
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onSelectLayer(mode) }
@@ -585,7 +524,11 @@ fun Stage1DestinationAndPreCacheOverlay(
                                 text = mode.displayName,
                                 fontSize = 12.5.sp,
                                 fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-                                color = if (selected) HearWayPalette.BrandBlue else HearWayPalette.TextPrimary,
+                                color = when {
+                                    selected && isNight -> Color(0xFF38BDF8)
+                                    selected -> HearWayPalette.BrandBlue
+                                    else -> primaryText
+                                },
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             )
                         }
@@ -603,7 +546,8 @@ fun Stage1DestinationAndPreCacheOverlay(
                 .align(Alignment.BottomCenter)
                 .animateContentSize(animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)),
             shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 16.dp, bottomEnd = 16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(containerColor = cardBg),
+            border = cardBorder,
             elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
         ) {
             Column(
@@ -624,9 +568,14 @@ fun Stage1DestinationAndPreCacheOverlay(
                             .width(36.dp)
                             .height(4.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFFCBD5E1))
+                            .background(if (isNight) Color(0xFF334155) else Color(0xFFCBD5E1))
                     )
                 }
+
+                val statusGreenText = if (isNight) Color(0xFF34D399) else Color(0xFF15803D)
+                val statusGreenBg = if (isNight) Color(0xFF064E3B) else Color(0xFFDCFCE7)
+                val highlightBlueText = if (isNight) Color(0xFF38BDF8) else HearWayPalette.BrandBlue
+                val highlightBlueBg = if (isNight) Color(0xFF1E293B) else HearWayPalette.BrandBlueLight
 
                 // Minimum / Compact Information Row (Always Visible)
                 Row(
@@ -642,7 +591,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                                 text = if (uiState.isFreeRideMode) "Free Cruise" else "${uiState.activeRoute.formattedEtaMinutes} min",
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF15803D),
+                                color = statusGreenText,
                                 maxLines = 1
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -650,7 +599,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                                 text = if (uiState.isFreeRideMode) "(Radar)" else "(${uiState.activeRoute.formattedDistanceKm})",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (uiState.isFreeRideMode) HearWayPalette.BrandBlue else HearWayPalette.TextSecondary,
+                                color = if (uiState.isFreeRideMode) highlightBlueText else secondaryText,
                                 modifier = Modifier.padding(bottom = 2.dp),
                                 maxLines = 1
                             )
@@ -662,13 +611,13 @@ fun Stage1DestinationAndPreCacheOverlay(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(4.dp),
-                                color = Color(0xFFDCFCE7)
+                                color = statusGreenBg
                             ) {
                                 Text(
                                     text = if (uiState.isFreeRideMode) "Radar Active" else uiState.activeRoute.congestionLevel.label,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF15803D),
+                                    color = statusGreenText,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
@@ -676,7 +625,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                             Text(
                                 text = if (uiState.isFreeRideMode) "Live Scanning" else "${uiState.activeRoute.primaryHighwayCode} Corridor",
                                 fontSize = 11.5.sp,
-                                color = HearWayPalette.TextSecondary,
+                                color = secondaryText,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1
                             )
@@ -700,7 +649,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                             modifier = Modifier.height(40.dp),
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (uiState.isFreeRideMode) Color(0xFF047857) else HearWayPalette.BrandBlue
+                                containerColor = if (uiState.isFreeRideMode) Color(0xFF047857) else accentBlue
                             ),
                             elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
                         ) {
@@ -724,7 +673,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                             Icon(
                                 imageVector = if (isSheetExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
                                 contentDescription = if (isSheetExpanded) "Collapse" else "Expand",
-                                tint = HearWayPalette.TextSecondary
+                                tint = secondaryText
                             )
                         }
                     }
@@ -739,7 +688,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                     Column(modifier = Modifier.padding(top = 10.dp)) {
                         Divider(
                             modifier = Modifier.padding(bottom = 12.dp),
-                            color = HearWayPalette.DividerSubtle
+                            color = if (isNight) Color(0xFF1E293B) else HearWayPalette.DividerSubtle
                         )
 
                         // Mode Switcher Segmented Tabs
@@ -747,13 +696,13 @@ fun Stage1DestinationAndPreCacheOverlay(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFF1F5F9))
+                                .background(if (isNight) Color(0xFF111827) else Color(0xFFF1F5F9))
                                 .padding(3.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (!uiState.isFreeRideMode) Color.White else Color.Transparent,
+                                color = if (!uiState.isFreeRideMode) (if (isNight) Color(0xFF1E293B) else Color.White) else Color.Transparent,
                                 shadowElevation = if (!uiState.isFreeRideMode) 1.dp else 0.dp,
                                 modifier = Modifier
                                     .weight(1f)
@@ -767,7 +716,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                                     Icon(
                                         imageVector = Icons.Default.Directions,
                                         contentDescription = null,
-                                        tint = if (!uiState.isFreeRideMode) HearWayPalette.BrandBlue else HearWayPalette.TextSecondary,
+                                        tint = if (!uiState.isFreeRideMode) highlightBlueText else secondaryText,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(5.dp))
@@ -775,14 +724,14 @@ fun Stage1DestinationAndPreCacheOverlay(
                                         text = "Corridor Route",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (!uiState.isFreeRideMode) HearWayPalette.BrandBlue else HearWayPalette.TextSecondary
+                                        color = if (!uiState.isFreeRideMode) highlightBlueText else secondaryText
                                     )
                                 }
                             }
 
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (uiState.isFreeRideMode) Color.White else Color.Transparent,
+                                color = if (uiState.isFreeRideMode) (if (isNight) Color(0xFF1E293B) else Color.White) else Color.Transparent,
                                 shadowElevation = if (uiState.isFreeRideMode) 1.dp else 0.dp,
                                 modifier = Modifier
                                     .weight(1f)
@@ -796,7 +745,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                                     Icon(
                                         imageVector = Icons.Default.Explore,
                                         contentDescription = null,
-                                        tint = if (uiState.isFreeRideMode) Color(0xFF047857) else HearWayPalette.TextSecondary,
+                                        tint = if (uiState.isFreeRideMode) statusGreenText else secondaryText,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(5.dp))
@@ -804,7 +753,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                                         text = "Free Ride Mode",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (uiState.isFreeRideMode) Color(0xFF047857) else HearWayPalette.TextSecondary
+                                        color = if (uiState.isFreeRideMode) statusGreenText else secondaryText
                                     )
                                 }
                             }
@@ -821,13 +770,13 @@ fun Stage1DestinationAndPreCacheOverlay(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(HearWayPalette.BrandBlueLight),
+                                    .background(highlightBlueBg),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.AltRoute,
                                     contentDescription = null,
-                                    tint = HearWayPalette.BrandBlue,
+                                    tint = highlightBlueText,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -840,18 +789,18 @@ fun Stage1DestinationAndPreCacheOverlay(
                                         text = "Live Highway Corridor Engine",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = HearWayPalette.TextPrimary
+                                        color = primaryText
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Surface(
                                         shape = RoundedCornerShape(4.dp),
-                                        color = HearWayPalette.BrandBlueLight
+                                        color = highlightBlueBg
                                     ) {
                                         Text(
                                             text = "LIVE",
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = HearWayPalette.BrandBlue,
+                                            color = highlightBlueText,
                                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                         )
                                     }
@@ -863,7 +812,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                                         "${uiState.activeRoute.originName} to ${uiState.activeRoute.destinationName}"
                                     },
                                     fontSize = 11.5.sp,
-                                    color = HearWayPalette.TextSecondary,
+                                    color = secondaryText,
                                     maxLines = 1
                                 )
                             }
@@ -881,7 +830,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = null,
-                                    tint = Color(0xFF16A34A),
+                                    tint = statusGreenText,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -889,14 +838,14 @@ fun Stage1DestinationAndPreCacheOverlay(
                                     text = "Offline SQLite Corridor Shield",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = HearWayPalette.TextSecondary
+                                    color = secondaryText
                                 )
                             }
                             Text(
                                 text = "${uiState.evaluatedHazards.size} Hazards Pre-Cached • 100% Offline Ready",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF15803D)
+                                color = statusGreenText
                             )
                         }
 
@@ -909,7 +858,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                                 .height(5.dp)
                                 .clip(RoundedCornerShape(3.dp)),
                             color = Color(0xFF16A34A),
-                            trackColor = Color(0xFFDCFCE7)
+                            trackColor = statusGreenBg
                         )
 
                         Spacer(modifier = Modifier.height(14.dp))
@@ -926,7 +875,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                                     .height(48.dp),
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (uiState.isFreeRideMode) Color(0xFF047857) else HearWayPalette.BrandBlue
+                                    containerColor = if (uiState.isFreeRideMode) Color(0xFF047857) else accentBlue
                                 ),
                                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
                             ) {
@@ -950,13 +899,14 @@ fun Stage1DestinationAndPreCacheOverlay(
                                     .weight(0.75f)
                                     .height(48.dp),
                                 shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = HearWayPalette.TextPrimary)
+                                border = BorderStroke(1.dp, if (isNight) Color(0xFF334155) else HearWayPalette.DividerSubtle),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = primaryText)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Science,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
-                                    tint = Color(0xFF0284C7)
+                                    tint = highlightBlueText
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
@@ -979,14 +929,22 @@ fun Stage1DestinationAndPreCacheOverlay(
 fun InteractiveDestinationSearchModal(
     query: String,
     suggestions: List<PlaceSearchResult>,
+    isNightMode: Boolean = false,
     onQueryChanged: (String) -> Unit,
     onSelectPlace: (PlaceSearchResult) -> Unit,
     onClose: () -> Unit
 ) {
+    val screenBg = if (isNightMode) Color(0xFF050810) else Color.White
+    val cardBg = if (isNightMode) Color(0xFF0B1120) else Color(0xFFF8FAFC)
+    val cardBorder = if (isNightMode) BorderStroke(1.dp, Color(0xFF1E293B)) else null
+    val primaryText = if (isNightMode) Color(0xFFE2E8F0) else HearWayPalette.TextPrimary
+    val secondaryText = if (isNightMode) Color(0xFF94A3B8) else HearWayPalette.TextSecondary
+    val accentBlue = if (isNightMode) Color(0xFF38BDF8) else HearWayPalette.BrandBlue
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(screenBg)
             .padding(16.dp)
     ) {
         Row(
@@ -996,14 +954,18 @@ fun InteractiveDestinationSearchModal(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) {
-                    Icon(imageVector = Icons.Default.Close, contentDescription = "Close Search")
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close Search",
+                        tint = primaryText
+                    )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = "Where to? (Highway Search)",
                     fontSize = 19.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = HearWayPalette.TextPrimary
+                    color = primaryText
                 )
             }
         }
@@ -1017,17 +979,26 @@ fun InteractiveDestinationSearchModal(
                 Icon(
                     imageVector = Icons.Default.Search,
                     contentDescription = null,
-                    tint = HearWayPalette.BrandBlue
+                    tint = accentBlue
                 )
             },
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { onQueryChanged("") }) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "Clear Text")
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Clear Text",
+                            tint = secondaryText
+                        )
                     }
                 }
             },
-            placeholder = { Text("Search city, highway corridor, or landmark...") },
+            placeholder = {
+                Text(
+                    text = "Search city, highway corridor, or landmark...",
+                    color = secondaryText
+                )
+            },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
             singleLine = true
@@ -1039,7 +1010,7 @@ fun InteractiveDestinationSearchModal(
             text = "Verified Highway Corridors & Places",
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Bold,
-            color = HearWayPalette.TextSecondary
+            color = secondaryText
         )
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -1057,7 +1028,8 @@ fun InteractiveDestinationSearchModal(
                         .clip(RoundedCornerShape(14.dp))
                         .clickable { onSelectPlace(place) },
                     shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)),
+                    colors = CardDefaults.cardColors(containerColor = cardBg),
+                    border = cardBorder,
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp)
                 ) {
                     Row(
@@ -1075,13 +1047,13 @@ fun InteractiveDestinationSearchModal(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(HearWayPalette.BrandBlueLight),
+                                    .background(if (isNightMode) Color(0xFF1E293B) else HearWayPalette.BrandBlueLight),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Place,
                                     contentDescription = null,
-                                    tint = HearWayPalette.BrandBlue,
+                                    tint = accentBlue,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -1091,25 +1063,25 @@ fun InteractiveDestinationSearchModal(
                                     text = place.title,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = HearWayPalette.TextPrimary
+                                    color = primaryText
                                 )
                                 Text(
                                     text = place.subtitle,
                                     fontSize = 12.sp,
-                                    color = HearWayPalette.TextSecondary
+                                    color = secondaryText
                                 )
                             }
                         }
 
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFFDCFCE7)
+                            color = if (isNightMode) Color(0xFF064E3B) else Color(0xFFDCFCE7)
                         ) {
                             Text(
                                 text = place.highwayTag,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF047857),
+                                color = if (isNightMode) Color(0xFF34D399) else Color(0xFF047857),
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }

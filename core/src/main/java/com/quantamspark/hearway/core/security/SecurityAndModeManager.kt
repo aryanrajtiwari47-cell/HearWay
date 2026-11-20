@@ -54,6 +54,12 @@ class SecurityAndModeManager(context: Context) {
     )
     val audioAlertsEnabled: StateFlow<Boolean> = _audioAlertsEnabled.asStateFlow()
 
+    // Persisted OLED Night Driving Mode (defaults to true for zero-glare highway cockpit)
+    private val _nightModeOledEnabled = MutableStateFlow(
+        prefs.getBoolean("night_mode_oled_enabled", true)
+    )
+    val nightModeOledEnabled: StateFlow<Boolean> = _nightModeOledEnabled.asStateFlow()
+
     private val _hasAcceptedPrivacyConsent = MutableStateFlow(
         prefs.getBoolean("has_accepted_privacy_consent", false)
     )
@@ -117,6 +123,11 @@ class SecurityAndModeManager(context: Context) {
     fun setAudioAlertsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("audio_alerts_enabled", enabled).apply()
         _audioAlertsEnabled.value = enabled
+    }
+
+    fun setNightModeOledEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("night_mode_oled_enabled", enabled).apply()
+        _nightModeOledEnabled.value = enabled
     }
 
     fun acceptPrivacyAndTelemetryConsent() {

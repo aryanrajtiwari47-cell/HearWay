@@ -16,6 +16,7 @@ import com.quantamspark.hearway.core.location.HaversineEngine
 import com.quantamspark.hearway.core.location.LocationTelemetryBus
 import com.quantamspark.hearway.core.location.SpeedGeofenceEngine
 import com.quantamspark.hearway.core.navigation.HearWayRoutingAndSearchEngine
+import com.quantamspark.hearway.core.navigation.HighwayCorridorAdvisoryEngine
 import com.quantamspark.hearway.core.navigation.PlaceSearchResult
 import com.quantamspark.hearway.core.network.OfflineOutboxSyncWorker
 import com.quantamspark.hearway.core.security.SecurityAndModeManager
@@ -57,6 +58,12 @@ class HearWayViewModel(
             cameraDmsEnabled = securityManager.cameraDmsEnabled.value,
             vehicleProfile = securityManager.vehicleProfile.value,
             audioAlertsEnabled = securityManager.audioAlertsEnabled.value,
+            nightModeOledEnabled = securityManager.nightModeOledEnabled.value,
+            mapLayerMode = if (securityManager.nightModeOledEnabled.value) {
+                HearWayMapLayerMode.DARK_NIGHT
+            } else {
+                HearWayMapLayerMode.STANDARD_VECTOR
+            },
             showPrivacyConsentModal = !securityManager.hasAcceptedPrivacyConsent.value
         )
     )
@@ -65,6 +72,9 @@ class HearWayViewModel(
     private var rawHazards: List<HazardEntity> = emptyList()
     private var dismissedHazardId: String? = null
     private var lastSpokenHazardId: String? = null
+    private val announcedTollIds = mutableSetOf<String>()
+    private val announcedTrafficJamIds = mutableSetOf<String>()
+    private var lastAnnouncedWeatherSummary: String? = null
     private val announcedPeerVehicleHashes = mutableSetOf<String>()
     private var autoDriveJob: Job? = null
     private var searchDebounceJob: Job? = null
@@ -628,6 +638,7 @@ class HearWayViewModel(
             _uiState.update { it.copy(preCacheProgress = 0.65f) }
 
             val weather = zeroTouchEngine.fetchCorridorWeatherRisk(dest.latitude, dest.longitude)
+            val routeTolls = HighwayCorridorAdvisoryEngine.filterTollPlazasForRoute(computedRoute)
             repository.sync500mRouteCorridor(startLat, startLon)
 
             val firstStep = computedRoute.steps.firstOrNull()
@@ -638,6 +649,7 @@ class HearWayViewModel(
                     isCorridorPreCached = true,
                     preCacheProgress = 1.0f,
                     weatherRisk = weather,
+                    routeTollPlazas = routeTolls,
                     nextTurnInstruction = firstStep?.instructionText
                         ?: "Continue along ${computedRoute.primaryHighwayCode}",
                     distanceToNextTurnMeters = firstStep?.distanceMeters?.roundToInt() ?: 450,
@@ -665,17 +677,42 @@ class HearWayViewModel(
         }.sortedBy { it.distanceMeters }
 
         val nearest = evaluated.firstOrNull()
-        val criticalAlert = evaluated.firstOrNull {
-            it.distanceMeters <= 125.0 &&
-                it.tier == AnomalyThreatTier.RED_CRITICAL &&
-                it.entity.hazardId != dismissedHazardId
+        // 30-degree ahead-of-vehicle bearing filter when moving (> 12 km/h) so opposite/behind hazards don't false-alert
+        val criticalAlert = evaluated.firstOrNull { candidate ->
+            val withinCriticalRange = candidate.distanceMeters <= 125.0 &&
+                candidate.tier == AnomalyThreatTier.RED_CRITICAL &&
+                candidate.entity.hazardId != dismissedHazardId
+            if (!withinCriticalRange) return@firstOrNull false
+            if (state.speedKmh < 12f || candidate.distanceMeters < 15.0) return@firstOrNull true
+            val bearingToHazard = routingEngine.computeBearingDegrees(
+                state.carLat,
+                state.carLon,
+                candidate.entity.latitude,
+                candidate.entity.longitude
+            )
+            val angleDiff = abs(((state.bearingDegrees - bearingToHazard + 540f) % 360f) - 180f)
+            angleDiff <= 30f
         }
+
+        val upcomingToll = HighwayCorridorAdvisoryEngine.detectUpcomingTollPlaza(
+            carLat = state.carLat,
+            carLon = state.carLon,
+            routeTolls = state.routeTollPlazas.ifEmpty { HighwayCorridorAdvisoryEngine.OFFLINE_INDIAN_TOLL_PLAZAS },
+            isTwoWheeler = state.vehicleProfile == VehicleProfile.TWO_WHEELER
+        )
+        val trafficJamAhead = HighwayCorridorAdvisoryEngine.detectTrafficJamAhead(
+            carLat = state.carLat,
+            carLon = state.carLon,
+            route = state.activeRoute
+        )
 
         _uiState.update {
             it.copy(
                 evaluatedHazards = evaluated,
                 nearestHazard = nearest,
-                activeCriticalAlertHazard = criticalAlert
+                activeCriticalAlertHazard = criticalAlert,
+                upcomingTollAlert = upcomingToll,
+                trafficJamAheadAlert = trafficJamAhead
             )
         }
 
@@ -691,6 +728,32 @@ class HearWayViewModel(
                     spokenText = "Caution. ${criticalAlert.cleanTitle} $distRounded meters ahead. Say Confirm to verify.",
                     priority = AudioPriorityTier.P2_CRITICAL_HAZARD
                 )
+            } else if (trafficJamAhead != null && announcedTrafficJamIds.add(trafficJamAhead.jamId)) {
+                voiceAlertManager.arbitrateAndSpeak(
+                    utteranceKey = trafficJamAhead.jamId,
+                    spokenText = trafficJamAhead.spokenAlert,
+                    priority = AudioPriorityTier.P3_V2V_AND_ADVISORY
+                )
+            } else if (upcomingToll != null && announcedTollIds.add(upcomingToll.toll.tollId)) {
+                voiceAlertManager.arbitrateAndSpeak(
+                    utteranceKey = upcomingToll.toll.tollId,
+                    spokenText = upcomingToll.spokenAlert,
+                    priority = AudioPriorityTier.P3_V2V_AND_ADVISORY
+                )
+            } else {
+                val weatherSpeech = state.weatherRisk.spokenAdvisory
+                if (weatherSpeech != null && lastAnnouncedWeatherSummary != state.weatherRisk.conditionSummary) {
+                    lastAnnouncedWeatherSummary = state.weatherRisk.conditionSummary
+                    voiceAlertManager.arbitrateAndSpeak(
+                        utteranceKey = "WEATHER_${state.weatherRisk.conditionSummary}",
+                        spokenText = weatherSpeech,
+                        priority = if (state.weatherRisk.isSevereVisibility) {
+                            AudioPriorityTier.P2_CRITICAL_HAZARD
+                        } else {
+                            AudioPriorityTier.P3_V2V_AND_ADVISORY
+                        }
+                    )
+                }
             }
         }
     }
@@ -982,6 +1045,16 @@ class HearWayViewModel(
     fun toggleAudioAlerts(enabled: Boolean) {
         securityManager.setAudioAlertsEnabled(enabled)
         _uiState.update { it.copy(audioAlertsEnabled = enabled) }
+    }
+
+    fun toggleNightModeOled(enabled: Boolean) {
+        securityManager.setNightModeOledEnabled(enabled)
+        _uiState.update {
+            it.copy(
+                nightModeOledEnabled = enabled,
+                mapLayerMode = if (enabled) HearWayMapLayerMode.DARK_NIGHT else HearWayMapLayerMode.STANDARD_VECTOR
+            )
+        }
     }
 
     fun toggleOfflineMode(enabled: Boolean) {

@@ -8,7 +8,10 @@ import com.quantamspark.hearway.core.navigation.ComputedHighwayRoute
 import com.quantamspark.hearway.core.navigation.HearWayRoutingAndSearchEngine
 import com.quantamspark.hearway.core.navigation.PlaceSearchResult
 import com.quantamspark.hearway.core.navigation.RouteCongestionLevel
+import com.quantamspark.hearway.core.navigation.TollPlazaInfo
+import com.quantamspark.hearway.core.navigation.TrafficJamAheadAlert
 import com.quantamspark.hearway.core.navigation.TrafficRouteSegment
+import com.quantamspark.hearway.core.navigation.UpcomingTollAlert
 import com.quantamspark.hearway.core.network.V2vBeaconDto
 import com.quantamspark.hearway.core.security.VehicleProfile
 import com.quantamspark.hearway.core.sensors.WeatherCorridorRisk
@@ -113,6 +116,9 @@ data class HearWayUiState(
     val isCorridorPreCached: Boolean = true,
     val preCacheProgress: Float = 1.0f,
     val weatherRisk: WeatherCorridorRisk = WeatherCorridorRisk(),
+    val routeTollPlazas: List<TollPlazaInfo> = emptyList(),
+    val upcomingTollAlert: UpcomingTollAlert? = null,
+    val trafficJamAheadAlert: TrafficJamAheadAlert? = null,
     val liveVerticalGForce: Float = 1.0f,
     val lastAutoDetectedJoltBanner: String? = null,
 
@@ -160,7 +166,8 @@ data class HearWayUiState(
 
     // Settings
     val audioAlertsEnabled: Boolean = true,
-    val forceOfflineSqliteMode: Boolean = false
+    val forceOfflineSqliteMode: Boolean = false,
+    val nightModeOledEnabled: Boolean = true
 ) {
     companion object {
         private val INITIAL_POINTS = listOf(

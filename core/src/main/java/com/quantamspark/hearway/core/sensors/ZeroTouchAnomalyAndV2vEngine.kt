@@ -36,7 +36,11 @@ data class ImuSuspensionJoltEvent(
 data class WeatherCorridorRisk(
     val conditionSummary: String = "Clear • Dry Tarmac",
     val isWetOrFoggy: Boolean = false,
-    val radarMultiplier: Double = 1.0
+    val isSevereVisibility: Boolean = false,
+    val visibilityMeters: Int = 10_000,
+    val windSpeedKmh: Float = 0f,
+    val radarMultiplier: Double = 1.0,
+    val spokenAdvisory: String? = null
 )
 
 data class FourPillarTrustBreakdown(
@@ -170,6 +174,68 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
                 ghostBrakeCount = ghostBrakingPings,
                 crowdConfirmCount = confirmationsCount,
                 isVerified = isConsensusVerified && total >= 70
+            )
+        }
+
+        fun evaluateWeatherAdvisory(
+            precipMm: Double,
+            weatherCode: Int,
+            visibilityMeters: Int,
+            windSpeedKmh: Float = 0f
+        ): WeatherCorridorRisk = when {
+            weatherCode in 45..48 || visibilityMeters < 500 -> WeatherCorridorRisk(
+                conditionSummary = "Dense Fog (${visibilityMeters}m Vis) • +60% Radar",
+                isWetOrFoggy = true,
+                isSevereVisibility = true,
+                visibilityMeters = visibilityMeters,
+                windSpeedKmh = windSpeedKmh,
+                radarMultiplier = 1.6,
+                spokenAdvisory = "Severe visibility issue ahead due to dense fog. Stay sharp and slow down."
+            )
+            visibilityMeters in 500..1500 -> WeatherCorridorRisk(
+                conditionSummary = "Low Visibility (${visibilityMeters}m) • +40% Radar",
+                isWetOrFoggy = true,
+                isSevereVisibility = true,
+                visibilityMeters = visibilityMeters,
+                windSpeedKmh = windSpeedKmh,
+                radarMultiplier = 1.4,
+                spokenAdvisory = "Visibility reduced ahead. Stay sharp and keep headlights on."
+            )
+            precipMm >= 2.5 || weatherCode in 63..99 -> WeatherCorridorRisk(
+                conditionSummary = "Heavy Rain (${String.format(java.util.Locale.US, "%.1f", precipMm)}mm) • +50% Radar",
+                isWetOrFoggy = true,
+                isSevereVisibility = true,
+                visibilityMeters = visibilityMeters,
+                windSpeedKmh = windSpeedKmh,
+                radarMultiplier = 1.5,
+                spokenAdvisory = "Heavy rain and wet tarmac ahead. Increase braking distance and stay sharp."
+            )
+            precipMm > 0.5 || weatherCode in 51..62 -> WeatherCorridorRisk(
+                conditionSummary = "Wet Highway (${String.format(java.util.Locale.US, "%.1f", precipMm)}mm) • +30% Radar",
+                isWetOrFoggy = true,
+                isSevereVisibility = false,
+                visibilityMeters = visibilityMeters,
+                windSpeedKmh = windSpeedKmh,
+                radarMultiplier = 1.3,
+                spokenAdvisory = "Light rain ahead. Wet tarmac, drive with caution."
+            )
+            windSpeedKmh >= 45f -> WeatherCorridorRisk(
+                conditionSummary = "High Crosswind (${windSpeedKmh.roundToInt()} km/h)",
+                isWetOrFoggy = false,
+                isSevereVisibility = false,
+                visibilityMeters = visibilityMeters,
+                windSpeedKmh = windSpeedKmh,
+                radarMultiplier = 1.15,
+                spokenAdvisory = "Strong crosswinds detected ahead. Keep a firm grip."
+            )
+            else -> WeatherCorridorRisk(
+                conditionSummary = "Clear Sky • Dry Highway Tarmac",
+                isWetOrFoggy = false,
+                isSevereVisibility = false,
+                visibilityMeters = visibilityMeters,
+                windSpeedKmh = windSpeedKmh,
+                radarMultiplier = 1.0,
+                spokenAdvisory = null
             )
         }
     }
@@ -348,7 +414,7 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
         withContext(Dispatchers.IO) {
             try {
                 val url = "https://api.open-meteo.com/v1/forecast?" +
-                    "latitude=$lat&longitude=$lon&current=precipitation,weather_code,wind_speed_10m"
+                    "latitude=$lat&longitude=$lon&current=precipitation,weather_code,wind_speed_10m,visibility"
                 val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 3000
@@ -359,24 +425,15 @@ class ZeroTouchAnomalyAndV2vEngine(context: Context) : SensorEventListener {
                     val current = JSONObject(body).optJSONObject("current")
                     val precipMm = current?.optDouble("precipitation", 0.0) ?: 0.0
                     val code = current?.optInt("weather_code", 0) ?: 0
+                    val windKmh = (current?.optDouble("wind_speed_10m", 0.0) ?: 0.0).toFloat()
+                    val visibilityM = (current?.optDouble("visibility", 10_000.0) ?: 10_000.0).roundToInt()
 
-                    return@withContext when {
-                        precipMm > 0.5 || code in 51..99 -> WeatherCorridorRisk(
-                            conditionSummary = "Wet Highway (${precipMm}mm) • +50% Radar Buffer",
-                            isWetOrFoggy = true,
-                            radarMultiplier = 1.5
-                        )
-                        code in 45..48 -> WeatherCorridorRisk(
-                            conditionSummary = "Low-Visibility Fog • +50% Radar Buffer",
-                            isWetOrFoggy = true,
-                            radarMultiplier = 1.5
-                        )
-                        else -> WeatherCorridorRisk(
-                            conditionSummary = "Clear Sky • Dry Highway Tarmac",
-                            isWetOrFoggy = false,
-                            radarMultiplier = 1.0
-                        )
-                    }
+                    return@withContext evaluateWeatherAdvisory(
+                        precipMm = precipMm,
+                        weatherCode = code,
+                        visibilityMeters = visibilityM,
+                        windSpeedKmh = windKmh
+                    )
                 }
             } catch (_: Exception) {
                 // Offline fallback

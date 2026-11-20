@@ -215,6 +215,7 @@ fun Stage3ZeroGlareCriticalAlertSheet(
 fun ReportAnomalyAndV2vModal(
     targetLat: Double,
     targetLon: Double,
+    isNightMode: Boolean = false,
     onClose: () -> Unit,
     onSubmitSurfaceHazard: (AnomalyThreatTier, String) -> Unit,
     onTriggerV2vBeacon: (V2vBehaviorType) -> Unit
@@ -222,10 +223,17 @@ fun ReportAnomalyAndV2vModal(
     var selectedTier by remember { mutableStateOf(AnomalyThreatTier.RED_CRITICAL) }
     var notes by remember { mutableStateOf("") }
 
+    val screenBg = if (isNightMode) Color(0xFF050810) else Color.White
+    val cardBg = if (isNightMode) Color(0xFF0B1120) else Color.White
+    val subtleBorder = if (isNightMode) Color(0xFF1E293B) else HearWayPalette.DividerSubtle
+    val primaryText = if (isNightMode) Color(0xFFE2E8F0) else HearWayPalette.TextPrimary
+    val secondaryText = if (isNightMode) Color(0xFF94A3B8) else HearWayPalette.TextSecondary
+    val accentBlue = if (isNightMode) Color(0xFF0369A1) else HearWayPalette.BrandBlue
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(screenBg)
             .padding(20.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.SpaceBetween
@@ -240,17 +248,21 @@ fun ReportAnomalyAndV2vModal(
                     text = "Report Road or V2V Anomaly",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = HearWayPalette.TextPrimary
+                    color = primaryText
                 )
                 IconButton(onClick = onClose) {
-                    Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close",
+                        tint = primaryText
+                    )
                 }
             }
 
             Text(
                 text = String.format("GPS Locked: %.4f, %.4f (Highway Corridor)", targetLat, targetLon),
                 fontSize = 13.sp,
-                color = HearWayPalette.TextSecondary
+                color = secondaryText
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -259,7 +271,7 @@ fun ReportAnomalyAndV2vModal(
                 text = "1. Static Road Surface Hazard",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                color = HearWayPalette.TextPrimary
+                color = primaryText
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -276,12 +288,12 @@ fun ReportAnomalyAndV2vModal(
                         .padding(vertical = 4.dp)
                         .border(
                             width = if (isSelected) 2.dp else 1.dp,
-                            color = if (isSelected) tier.primaryColor else HearWayPalette.DividerSubtle,
+                            color = if (isSelected) tier.primaryColor else subtleBorder,
                             shape = RoundedCornerShape(14.dp)
                         )
                         .clickable { selectedTier = tier },
                     shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White)
+                    colors = CardDefaults.cardColors(containerColor = cardBg)
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -306,8 +318,8 @@ fun ReportAnomalyAndV2vModal(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Text(sub, fontSize = 12.5.sp, color = HearWayPalette.TextSecondary)
+                            Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = primaryText)
+                            Text(sub, fontSize = 12.5.sp, color = secondaryText)
                         }
                     }
                 }
@@ -319,7 +331,7 @@ fun ReportAnomalyAndV2vModal(
                 text = "2. Moving Vehicle Behavior (V2V 60s Beacon)",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                color = HearWayPalette.TextPrimary
+                color = primaryText
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -333,16 +345,22 @@ fun ReportAnomalyAndV2vModal(
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, subtleBorder)
                 ) {
                     Icon(
                         imageVector = Icons.Default.School,
                         contentDescription = null,
-                        tint = Color(0xFF7C3AED),
+                        tint = if (isNightMode) Color(0xFFA78BFA) else Color(0xFF7C3AED),
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Learner Ahead", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color(0xFF7C3AED))
+                    Text(
+                        text = "Learner Ahead",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = if (isNightMode) Color(0xFFA78BFA) else Color(0xFF7C3AED)
+                    )
                 }
 
                 OutlinedButton(
@@ -350,7 +368,8 @@ fun ReportAnomalyAndV2vModal(
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, subtleBorder)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Warning,
@@ -368,11 +387,18 @@ fun ReportAnomalyAndV2vModal(
             OutlinedTextField(
                 value = notes,
                 onValueChange = { if (it.length <= 100) notes = it },
-                placeholder = { Text("Voice or text note (e.g. Left lane near Kharar flyover)") },
+                placeholder = {
+                    Text(
+                        text = "Voice or text note (e.g. Left lane near Kharar flyover)",
+                        color = secondaryText
+                    )
+                },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
         }
+
+        Spacer(modifier = Modifier.height(16.dp))
 
         Button(
             onClick = { onSubmitSurfaceHazard(selectedTier, notes) },
@@ -380,7 +406,7 @@ fun ReportAnomalyAndV2vModal(
                 .fillMaxWidth()
                 .height(52.dp),
             shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = HearWayPalette.BrandBlue)
+            colors = ButtonDefaults.buttonColors(containerColor = accentBlue)
         ) {
             Icon(imageVector = Icons.Default.Send, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
@@ -397,16 +423,29 @@ fun CleanSettingsScreen(
     onToggleV2vVisibility: (Boolean) -> Unit = {},
     onToggleCameraDms: (Boolean) -> Unit = {},
     onSelectVehicleProfile: (VehicleProfile) -> Unit = {},
+    onToggleNightMode: (Boolean) -> Unit = {},
+    onToggleLearnerMode: () -> Unit = {},
+    onOpenAndroidAutoHeadUnit: () -> Unit = {},
+    onOpenDemoLab: () -> Unit = {},
     onToggleCsvRecording: () -> Unit = {},
     onTagMlEvent: (String) -> Unit = {},
     onClearAllPins: () -> Unit,
     onRestoreNh5Corridor: () -> Unit,
     onBack: () -> Unit
 ) {
+    val isNight = uiState.nightModeOledEnabled
+    val screenBg = if (isNight) Color(0xFF050810) else HearWayPalette.BackgroundLight
+    val cardBg = if (isNight) Color(0xFF0B1120) else Color.White
+    val cardBorderColor = if (isNight) Color(0xFF1E293B) else Color(0xFFE2E8F0)
+    val dividerColor = if (isNight) Color(0xFF1E293B) else Color(0xFFF1F5F9)
+    val primaryText = if (isNight) Color(0xFFE2E8F0) else HearWayPalette.TextPrimary
+    val secondaryText = if (isNight) Color(0xFF94A3B8) else HearWayPalette.TextSecondary
+    val accentBlue = if (isNight) Color(0xFF0369A1) else HearWayPalette.BrandBlue
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(HearWayPalette.BackgroundLight)
+            .background(screenBg)
             .padding(horizontal = 16.dp)
             .verticalScroll(rememberScrollState())
     ) {
@@ -422,124 +461,111 @@ fun CleanSettingsScreen(
                 Icon(
                     imageVector = Icons.Default.ArrowBack,
                     contentDescription = "Back",
-                    tint = HearWayPalette.TextPrimary
+                    tint = primaryText
                 )
             }
             Spacer(modifier = Modifier.width(4.dp))
             Text(
-                text = "Telemetry & Settings",
-                fontSize = 20.sp,
+                text = "Settings",
+                fontSize = 21.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = HearWayPalette.TextPrimary
+                color = primaryText
             )
         }
 
-        // Section 0: Vehicle Cockpit Profile (Car vs 2-Wheeler Rider)
+        // GROUP 1: VEHICLE & DRIVING
         Text(
-            text = "VEHICLE & COCKPIT PROFILE",
+            text = "VEHICLE & DRIVING",
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF64748B),
+            color = secondaryText,
             letterSpacing = 1.sp,
             modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 6.dp)
         )
         Card(
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+            colors = CardDefaults.cardColors(containerColor = cardBg),
+            border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Select Vehicle Dynamics Mode",
-                    fontWeight = FontWeight.Bold,
-                    color = HearWayPalette.TextPrimary
-                )
-                Text(
-                    text = "2-Wheeler Rider Mode suspends camera DMS (helmet compatible), tunes 50 Hz IMU cornering lean (up to 42°/s), lowers pothole trigger to 1.70g, routes chimes through Bluetooth helmet intercoms, and enables physical Volume Up button voting.",
-                    fontSize = 12.sp,
-                    color = HearWayPalette.TextSecondary,
-                    modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
-                )
-
+                // Segmented 4W Car / 2W Rider Switch
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isNight) Color(0xFF111827) else Color(0xFFF1F5F9))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     VehicleProfile.values().forEach { profile ->
-                        val isSelected = uiState.vehicleProfile == profile
+                        val selected = uiState.vehicleProfile == profile
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isSelected) HearWayPalette.BrandBlueLight else Color(0xFFF8FAFC),
-                            border = androidx.compose.foundation.BorderStroke(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) HearWayPalette.BrandBlue else Color(0xFFE2E8F0)
-                            ),
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (selected) accentBlue else Color.Transparent,
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable { onSelectVehicleProfile(profile) }
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = isSelected,
-                                    onClick = { onSelectVehicleProfile(profile) },
-                                    colors = RadioButtonDefaults.colors(selectedColor = HearWayPalette.BrandBlue)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = profile.label,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) HearWayPalette.BrandBlue else HearWayPalette.TextPrimary
-                                )
-                            }
+                            Text(
+                                text = if (profile == VehicleProfile.FOUR_WHEELER) "4W Car" else "2W Rider",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) Color.White else secondaryText,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 9.dp)
+                            )
                         }
                     }
                 }
-            }
-        }
 
-        // Section 1: Audio & Voice Alerts
-        Text(
-            text = "AUDIO & VOICE ARBITRATION",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFF64748B),
-            letterSpacing = 1.sp,
-            modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 6.dp)
-        )
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+                Divider(modifier = Modifier.padding(vertical = 12.dp), color = dividerColor)
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Hands-Free Voice TTS Alerts", fontWeight = FontWeight.Bold, color = HearWayPalette.TextPrimary)
+                        Text("Night Mode (OLED)", fontWeight = FontWeight.Bold, color = primaryText)
                         Text(
-                            text = "Bilingual spoken hazard cues prioritized by speed and time-to-impact.",
+                            text = "Zero-glare obsidian cockpit synced with Dark Night map tiles.",
                             fontSize = 12.sp,
-                            color = HearWayPalette.TextSecondary
+                            color = secondaryText
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = uiState.nightModeOledEnabled,
+                        onCheckedChange = onToggleNightMode,
+                        colors = SwitchDefaults.colors(checkedTrackColor = accentBlue)
+                    )
+                }
+
+                Divider(modifier = Modifier.padding(vertical = 12.dp), color = dividerColor)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Audio & Haptic Alerts", fontWeight = FontWeight.Bold, color = primaryText)
+                        Text(
+                            text = "Bilingual TTS cues with priority-coded vibration patterns.",
+                            fontSize = 12.sp,
+                            color = secondaryText
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Switch(
                         checked = uiState.audioAlertsEnabled,
                         onCheckedChange = onToggleAudio,
-                        colors = SwitchDefaults.colors(checkedTrackColor = HearWayPalette.BrandBlue)
+                        colors = SwitchDefaults.colors(checkedTrackColor = accentBlue)
                     )
                 }
 
-                Divider(modifier = Modifier.padding(vertical = 12.dp), color = Color(0xFFF1F5F9))
+                Divider(modifier = Modifier.padding(vertical = 12.dp), color = dividerColor)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -547,36 +573,59 @@ fun CleanSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Strict Offline SQLite Mode", fontWeight = FontWeight.Bold, color = HearWayPalette.TextPrimary)
+                        Text("Learner Beacon (L)", fontWeight = FontWeight.Bold, color = primaryText)
                         Text(
-                            text = "Forces local database lookups and disables cloud network pings.",
+                            text = "Broadcasts a courteous L-driver advisory to trailing V2V vehicles.",
                             fontSize = 12.sp,
-                            color = HearWayPalette.TextSecondary
+                            color = secondaryText
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = uiState.isBroadcastingLearnerMode,
+                        onCheckedChange = { onToggleLearnerMode() },
+                        colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF7C3AED))
+                    )
+                }
+
+                Divider(modifier = Modifier.padding(vertical = 12.dp), color = dividerColor)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Strict Offline SQLite Mode", fontWeight = FontWeight.Bold, color = primaryText)
+                        Text(
+                            text = "Uses pre-cached local corridor records only.",
+                            fontSize = 12.sp,
+                            color = secondaryText
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Switch(
                         checked = uiState.forceOfflineSqliteMode,
                         onCheckedChange = onToggleOffline,
-                        colors = SwitchDefaults.colors(checkedTrackColor = HearWayPalette.BrandBlue)
+                        colors = SwitchDefaults.colors(checkedTrackColor = accentBlue)
                     )
                 }
             }
         }
 
-        // Section 2: Spatial Mesh & V2V Radar
+        // GROUP 2: CONNECTED SAFETY
         Text(
-            text = "SPATIAL MESH & V2V RADAR",
+            text = "CONNECTED SAFETY",
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF64748B),
+            color = secondaryText,
             letterSpacing = 1.sp,
             modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 6.dp)
         )
         Card(
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+            colors = CardDefaults.cardColors(containerColor = cardBg),
+            border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -586,297 +635,208 @@ fun CleanSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("V2V Vehicle Mesh Visibility", fontWeight = FontWeight.Bold, color = HearWayPalette.TextPrimary)
+                        Text("V2V Mesh Visibility", fontWeight = FontWeight.Bold, color = primaryText)
                         Text(
-                            text = "Broadcasts speed and heading so nearby visible vehicles see you on highway radar, alerting you within 500m.",
+                            text = "Share speed, heading & hard-brake alerts with vehicles within 500m.",
                             fontSize = 12.sp,
-                            color = HearWayPalette.TextSecondary
+                            color = secondaryText
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Switch(
                         checked = uiState.v2vVehicleVisibilityEnabled,
                         onCheckedChange = onToggleV2vVisibility,
-                        colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF0284C7))
+                        colors = SwitchDefaults.colors(checkedTrackColor = accentBlue)
                     )
                 }
 
-                Divider(modifier = Modifier.padding(vertical = 12.dp), color = Color(0xFFF1F5F9))
+                Divider(modifier = Modifier.padding(vertical = 12.dp), color = dividerColor)
 
+                val isRider = uiState.vehicleProfile == VehicleProfile.TWO_WHEELER
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Highway Hazard Marking", fontWeight = FontWeight.Bold, color = HearWayPalette.TextPrimary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = Color(0xFFDCFCE7)
-                            ) {
-                                Text(
-                                    text = "PERMANENT",
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF15803D),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                        Text("Front-Camera DMS", fontWeight = FontWeight.Bold, color = primaryText)
                         Text(
-                            text = "Potholes, unmarked speed breakers, and road hazards remain permanently pinned and visible on your corridor map.",
+                            text = if (isRider) {
+                                "Auto-off in 2W Rider Mode (helmet & pocket safe)."
+                            } else {
+                                "On-device eye/yawn tracking (auto-cuts off at 42°C)."
+                            },
                             fontSize = 12.sp,
-                            color = HearWayPalette.TextSecondary
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "Permanently Active",
-                        tint = Color(0xFF16A34A),
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-        }
-
-        // Section 3: Driver Monitoring System
-        Text(
-            text = "DRIVER MONITORING SYSTEM (DMS)",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFF64748B),
-            letterSpacing = 1.sp,
-            modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 6.dp)
-        )
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Front-Camera Driver Monitoring (DMS)", fontWeight = FontWeight.Bold, color = HearWayPalette.TextPrimary)
-                        Text(
-                            text = "Real-time on-device eye closure (EAR) and yawn (MAR) tracking via ML Kit Face Detection. Zero frames stored or uploaded. Thermal watchdog auto-disables camera at 42°C.",
-                            fontSize = 12.sp,
-                            color = HearWayPalette.TextSecondary
+                            color = secondaryText
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Switch(
-                        checked = uiState.cameraDmsEnabled,
+                        checked = !isRider && uiState.cameraDmsEnabled,
+                        enabled = !isRider,
                         onCheckedChange = onToggleCameraDms,
-                        colors = SwitchDefaults.colors(checkedTrackColor = HearWayPalette.BrandBlue)
+                        colors = SwitchDefaults.colors(checkedTrackColor = accentBlue)
                     )
                 }
-            }
-        }
 
-        // Section 4: ML Sensor Dataset Recorder
-        Text(
-            text = "ML SENSOR RECORDER & DATASET",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFF64748B),
-            letterSpacing = 1.sp,
-            modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 6.dp)
-        )
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+                Divider(modifier = Modifier.padding(vertical = 12.dp), color = dividerColor)
+
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenAndroidAutoHeadUnit() }
+                        .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("50 Hz IMU ML Logger", fontWeight = FontWeight.Bold, color = HearWayPalette.TextPrimary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = if (uiState.isCsvDatasetLogging) Color(0xFFFEE2E2) else Color(0xFFF1F5F9)
-                            ) {
-                                Text(
-                                    text = if (uiState.isCsvDatasetLogging) "REC: ${uiState.csvLoggedSamplesCount} SAMPLES" else "STANDBY",
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (uiState.isCsvDatasetLogging) Color(0xFFDC2626) else Color(0xFF64748B),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                        Text("Android Auto DHU Preview", fontWeight = FontWeight.Bold, color = primaryText)
                         Text(
-                            text = "Records orientation-normalized IMU streams to CSV for 1D-CNN Model 1 training.",
+                            text = "Open split-screen car infotainment companion preview.",
                             fontSize = 12.sp,
-                            color = HearWayPalette.TextSecondary
+                            color = secondaryText
                         )
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Button(
-                        onClick = onToggleCsvRecording,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (uiState.isCsvDatasetLogging) Color(0xFFDC2626) else HearWayPalette.BrandBlue
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(40.dp)
-                    ) {
-                        Text(
-                            text = if (uiState.isCsvDatasetLogging) "Stop CSV" else "Start CSV",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                if (uiState.isCsvDatasetLogging) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    if (uiState.speedKmh > 5f) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFFEF2F2),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Warning,
-                                    contentDescription = null,
-                                    tint = HearWayPalette.ThreatRed,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Tagging locked above 5 km/h to prevent driver distraction. Use voice tagging or tag when parked.",
-                                    fontSize = 11.sp,
-                                    color = HearWayPalette.ThreatRed,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    } else {
-                        Text(
-                            text = "Tap to retroactively tag past 1.5s drive window:",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = HearWayPalette.TextSecondary
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf("POTHOLE", "SPEED_BREAKER", "HARD_BRAKE", "ROUGH_PATCH").forEach { label ->
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFFF1F5F9),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable { onTagMlEvent(label) }
-                                ) {
-                                    Text(
-                                        text = label.replace("_", " "),
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF1E293B),
-                                        modifier = Modifier.padding(vertical = 7.dp, horizontal = 2.dp),
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    Text(">", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = secondaryText)
                 }
             }
         }
 
-        // Section 5: Data Maintenance & Recovery
+        // GROUP 3: DEVELOPER & ML LOGGER
         Text(
-            text = "DATA & SYSTEM MAINTENANCE",
+            text = "DEVELOPER",
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF64748B),
+            color = secondaryText,
             letterSpacing = 1.sp,
             modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 6.dp)
         )
         Card(
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+            colors = CardDefaults.cardColors(containerColor = cardBg),
+            border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onClearAllPins() }
-                        .padding(vertical = 6.dp),
+                        .clickable { onOpenDemoLab() }
+                        .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Simulation Lab", fontWeight = FontWeight.Bold, color = primaryText)
                         Text(
-                            text = "Clear All Anomaly Pins",
-                            color = HearWayPalette.ThreatRed,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
-                        Text(
-                            text = "Removes all locally stored hazard pins from Room DB.",
-                            color = HearWayPalette.TextSecondary,
-                            fontSize = 11.5.sp
+                            text = "Test Auto-Drive, simulated potholes, voice NLU & DMS scenarios.",
+                            fontSize = 12.sp,
+                            color = secondaryText
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Clear Pins",
-                        tint = HearWayPalette.ThreatRed
-                    )
+                    Text(">", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = secondaryText)
+                }
+
+                Divider(modifier = Modifier.padding(vertical = 12.dp), color = dividerColor)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("50 Hz IMU ML Logger", fontWeight = FontWeight.Bold, color = primaryText)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = if (uiState.isCsvDatasetLogging) Color(0xFF450A0A) else (if (isNight) Color(0xFF1E293B) else Color(0xFFF1F5F9))
+                            ) {
+                                Text(
+                                    text = if (uiState.isCsvDatasetLogging) "REC: ${uiState.csvLoggedSamplesCount}" else "STANDBY",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (uiState.isCsvDatasetLogging) Color(0xFFF87171) else secondaryText,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Records labeled CSV drives for 1D-CNN model training.",
+                            fontSize = 12.sp,
+                            color = secondaryText
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Button(
+                        onClick = onToggleCsvRecording,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (uiState.isCsvDatasetLogging) Color(0xFFDC2626) else accentBlue
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.height(38.dp)
+                    ) {
+                        Text(
+                            text = if (uiState.isCsvDatasetLogging) "Stop" else "Record",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                if (uiState.isCsvDatasetLogging && uiState.speedKmh <= 5f) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("POTHOLE", "SPEED_BREAKER", "HARD_BRAKE", "ROUGH_PATCH").forEach { label ->
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (isNight) Color(0xFF1E293B) else Color(0xFFF1F5F9),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onTagMlEvent(label) }
+                            ) {
+                                Text(
+                                    text = label.replace("_", " "),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = primaryText,
+                                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 2.dp),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Divider(modifier = Modifier.padding(vertical = 12.dp), color = dividerColor)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onClearAllPins() }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Clear All Anomaly Pins", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                    Icon(imageVector = Icons.Default.Delete, contentDescription = "Clear Pins", tint = Color(0xFFEF4444))
                 }
 
                 if (BuildConfig.DEBUG) {
-                    Divider(modifier = Modifier.padding(vertical = 12.dp), color = Color(0xFFF1F5F9))
+                    Divider(modifier = Modifier.padding(vertical = 10.dp), color = dividerColor)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onRestoreNh5Corridor() }
-                            .padding(vertical = 6.dp),
+                            .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text(
-                                text = "Restore NH-5 Corridor Pins",
-                                color = HearWayPalette.BrandBlue,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
-                            Text(
-                                text = "Reloads 4 reference hazards along Chandigarh to Shimla corridor.",
-                                color = HearWayPalette.TextSecondary,
-                                fontSize = 11.5.sp
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Restore NH-5",
-                            tint = HearWayPalette.BrandBlue
-                        )
+                        Text("Restore NH-5 Corridor Pins", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        Icon(imageVector = Icons.Default.Refresh, contentDescription = "Restore NH-5", tint = Color(0xFF38BDF8))
                     }
                 }
             }

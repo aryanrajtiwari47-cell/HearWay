@@ -493,3 +493,173 @@ class HearWayRoutingAndSearchEngine {
         return ((theta + 360.0) % 360.0).toFloat()
     }
 }
+
+data class TollPlazaInfo(
+    val tollId: String,
+    val name: String,
+    val highwayCode: String,
+    val latitude: Double,
+    val longitude: Double,
+    val estimatedCarFeeInr: Int,
+    val fastagRequired: Boolean = true
+)
+
+data class UpcomingTollAlert(
+    val toll: TollPlazaInfo,
+    val distanceMeters: Double,
+    val bannerTitle: String,
+    val bannerSubtitle: String,
+    val spokenAlert: String
+)
+
+data class TrafficJamAheadAlert(
+    val jamId: String,
+    val distanceMeters: Double,
+    val congestionLevel: RouteCongestionLevel,
+    val estimatedDelayMinutes: Int,
+    val bannerTitle: String,
+    val bannerSubtitle: String,
+    val spokenAlert: String
+)
+
+object HighwayCorridorAdvisoryEngine {
+
+    val OFFLINE_INDIAN_TOLL_PLAZAS: List<TollPlazaInfo> = listOf(
+        TollPlazaInfo(
+            tollId = "TOLL_NH5_BHAGOMAJRA",
+            name = "Bhagomajra Toll Plaza",
+            highwayCode = "NH-5",
+            latitude = 30.7642,
+            longitude = 76.6215,
+            estimatedCarFeeInr = 65
+        ),
+        TollPlazaInfo(
+            tollId = "TOLL_NH152_DAPPAR",
+            name = "Dappar Toll Plaza",
+            highwayCode = "NH-152",
+            latitude = 30.5568,
+            longitude = 76.8354,
+            estimatedCarFeeInr = 85
+        ),
+        TollPlazaInfo(
+            tollId = "TOLL_NH44_SHAMBHU",
+            name = "Shambhu Border Toll Plaza",
+            highwayCode = "NH-44",
+            latitude = 30.4310,
+            longitude = 76.6875,
+            estimatedCarFeeInr = 95
+        ),
+        TollPlazaInfo(
+            tollId = "TOLL_NH7_AZIZPUR",
+            name = "Azizpur Toll Plaza",
+            highwayCode = "NH-7",
+            latitude = 30.5648,
+            longitude = 76.7265,
+            estimatedCarFeeInr = 70
+        ),
+        TollPlazaInfo(
+            tollId = "TOLL_NH5_GHARUAN_BYPASS",
+            name = "Kharar-Gharuan Toll Gate",
+            highwayCode = "NH-5",
+            latitude = 30.7535,
+            longitude = 76.6610,
+            estimatedCarFeeInr = 55
+        )
+    )
+
+    fun filterTollPlazasForRoute(route: ComputedHighwayRoute): List<TollPlazaInfo> {
+        val pts = route.polylineCoordinates
+        if (pts.size < 2) return OFFLINE_INDIAN_TOLL_PLAZAS
+        return OFFLINE_INDIAN_TOLL_PLAZAS.filter { toll ->
+            pts.any { pt ->
+                HaversineEngine.calculateDistanceMeters(
+                    pt.first,
+                    pt.second,
+                    toll.latitude,
+                    toll.longitude
+                ) <= 900.0
+            }
+        }
+    }
+
+    fun detectUpcomingTollPlaza(
+        carLat: Double,
+        carLon: Double,
+        routeTolls: List<TollPlazaInfo>,
+        isTwoWheeler: Boolean = false
+    ): UpcomingTollAlert? {
+        val candidate = routeTolls
+            .map { toll ->
+                toll to HaversineEngine.calculateDistanceMeters(carLat, carLon, toll.latitude, toll.longitude)
+            }
+            .filter { (_, dist) -> dist in 80.0..2200.0 }
+            .minByOrNull { (_, dist) -> dist }
+            ?: return null
+
+        val (toll, distMeters) = candidate
+        val distLabel = formatDistanceLabel(distMeters)
+        val feeText = if (isTwoWheeler) {
+            "2-Wheeler Exempt • Use side lane"
+        } else {
+            "Est. ₹${toll.estimatedCarFeeInr} • Keep FASTag ready"
+        }
+        val spoken = if (isTwoWheeler) {
+            "Toll plaza ahead in $distLabel. ${toll.name}. Keep to the two wheeler lane."
+        } else {
+            "Toll plaza ahead in $distLabel. ${toll.name}, estimated ${toll.estimatedCarFeeInr} rupees. Keep FASTag ready."
+        }
+
+        return UpcomingTollAlert(
+            toll = toll,
+            distanceMeters = distMeters,
+            bannerTitle = "TOLL PLAZA • $distLabel",
+            bannerSubtitle = "${toll.name} • $feeText",
+            spokenAlert = spoken
+        )
+    }
+
+    fun detectTrafficJamAhead(
+        carLat: Double,
+        carLon: Double,
+        route: ComputedHighwayRoute
+    ): TrafficJamAheadAlert? {
+        if (route.trafficSegments.isEmpty()) return null
+
+        var bestAlert: TrafficJamAheadAlert? = null
+        var bestDist = Double.MAX_VALUE
+
+        route.trafficSegments.forEachIndexed { idx, segment ->
+            if (segment.congestionLevel != RouteCongestionLevel.HEAVY_CONGESTION) return@forEachIndexed
+            val entryPt = segment.coordinates.firstOrNull() ?: return@forEachIndexed
+            val dist = HaversineEngine.calculateDistanceMeters(
+                carLat,
+                carLon,
+                entryPt.first,
+                entryPt.second
+            )
+            if (dist in 150.0..2500.0 && dist < bestDist) {
+                bestDist = dist
+                val distLabel = formatDistanceLabel(dist)
+                val delayMins = (segment.coordinates.size * 2).coerceIn(3, 15)
+                bestAlert = TrafficJamAheadAlert(
+                    jamId = "JAM_${route.primaryHighwayCode}_$idx",
+                    distanceMeters = dist,
+                    congestionLevel = segment.congestionLevel,
+                    estimatedDelayMinutes = delayMins,
+                    bannerTitle = "HEAVY TRAFFIC JAM • $distLabel AHEAD",
+                    bannerSubtitle = "${route.primaryHighwayCode} • +$delayMins min delay expected",
+                    spokenAlert = "Heavy traffic jam $distLabel ahead. Expect $delayMins minutes delay, prepare to slow down."
+                )
+            }
+        }
+        return bestAlert
+    }
+
+    private fun formatDistanceLabel(distanceMeters: Double): String {
+        return if (distanceMeters >= 1000.0) {
+            String.format(java.util.Locale.US, "%.1f km", distanceMeters / 1000.0)
+        } else {
+            "${((distanceMeters / 50.0).roundToInt() * 50).coerceAtLeast(100)} m"
+        }
+    }
+}
