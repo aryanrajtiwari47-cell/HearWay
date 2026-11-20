@@ -1,5 +1,6 @@
 package com.quantamspark.hearway.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -129,6 +130,17 @@ fun Stage0OnboardingScreen(
     val pagerState = rememberPagerState(pageCount = { ONBOARDING_PAGE_COUNT })
     val coroutineScope = rememberCoroutineScope()
     var showInteractiveDemoSheet by remember { mutableStateOf(false) }
+
+    // System Back closes the (i) interactive demo sheet first, then steps backward through slides
+    BackHandler(enabled = showInteractiveDemoSheet || pagerState.currentPage > 0) {
+        if (showInteractiveDemoSheet) {
+            showInteractiveDemoSheet = false
+        } else if (pagerState.currentPage > 0) {
+            coroutineScope.launch {
+                pagerState.animateScrollToPage(pagerState.currentPage - 1)
+            }
+        }
+    }
 
     val slides = remember {
         listOf(

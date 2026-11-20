@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -193,6 +194,33 @@ fun HearWayGoogleMapsRoot(
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsState()
     var showAnimatedSplash by rememberSaveable { mutableStateOf(true) }
+
+    // Intercept Android system Back button / gesture so overlays and sub-screens close cleanly instead of exiting the app
+    val hasInternalBackTarget = uiState.isSearchSheetExpanded ||
+        uiState.showReportBottomSheet ||
+        uiState.showLayerMenu ||
+        (uiState.activeCriticalAlertHazard != null && uiState.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT) ||
+        uiState.stage == NavigationStage.SETTINGS_SCREEN ||
+        uiState.stage == NavigationStage.DEMO_MODE_LAB ||
+        uiState.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT ||
+        uiState.stage == NavigationStage.ANDROID_AUTO_PREVIEW ||
+        (uiState.stage == NavigationStage.ONBOARDING_WALKTHROUGH && uiState.hasCompletedOnboarding)
+
+    BackHandler(enabled = hasInternalBackTarget) {
+        when {
+            uiState.isSearchSheetExpanded -> viewModel.toggleSearchSheet(false)
+            uiState.showReportBottomSheet -> viewModel.closeReportSheet()
+            uiState.showLayerMenu -> viewModel.toggleLayerMenu()
+            uiState.activeCriticalAlertHazard != null && uiState.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT ->
+                viewModel.dismissCriticalAlert()
+            uiState.stage == NavigationStage.ANDROID_AUTO_PREVIEW -> viewModel.startNavigationCockpit()
+            uiState.stage == NavigationStage.SETTINGS_SCREEN ||
+                uiState.stage == NavigationStage.DEMO_MODE_LAB ||
+                uiState.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT ||
+                (uiState.stage == NavigationStage.ONBOARDING_WALKTHROUGH && uiState.hasCompletedOnboarding) ->
+                viewModel.returnToRoutePreview()
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
