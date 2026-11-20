@@ -1,8 +1,16 @@
 package com.quantamspark.hearway.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,11 +87,27 @@ fun Stage2ActiveHighwayCockpitOverlay(
     onOpenDemoLab: () -> Unit = {}
 ) {
     val isNight = uiState.nightModeOledEnabled
-    val hudCardBg = if (isNight) Color(0xFF0B1120) else Color.White
+    val hudCardBg by animateColorAsState(
+        targetValue = if (isNight) Color(0xFF0B1120) else Color.White,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "stage2CardBg"
+    )
     val hudBorder = if (isNight) androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E293B)) else null
-    val hudPrimaryText = if (isNight) Color(0xFFE2E8F0) else HearWayPalette.TextPrimary
-    val hudSecondaryText = if (isNight) Color(0xFF94A3B8) else HearWayPalette.TextSecondary
-    val accentBlue = if (isNight) Color(0xFF0369A1) else HearWayPalette.BrandBlue
+    val hudPrimaryText by animateColorAsState(
+        targetValue = if (isNight) Color(0xFFE2E8F0) else HearWayPalette.TextPrimary,
+        animationSpec = tween(durationMillis = 240),
+        label = "stage2PrimaryText"
+    )
+    val hudSecondaryText by animateColorAsState(
+        targetValue = if (isNight) Color(0xFF94A3B8) else HearWayPalette.TextSecondary,
+        animationSpec = tween(durationMillis = 240),
+        label = "stage2SecondaryText"
+    )
+    val accentBlue by animateColorAsState(
+        targetValue = if (isNight) Color(0xFF0369A1) else HearWayPalette.BrandBlue,
+        animationSpec = tween(durationMillis = 240),
+        label = "stage2AccentBlue"
+    )
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Top Turn-by-Turn Maneuver Banner + Single Prioritized Alert Slot
@@ -254,7 +278,11 @@ fun Stage2ActiveHighwayCockpitOverlay(
                 else -> null
             }
 
-            AnimatedVisibility(visible = singleAlertBanner != null) {
+            AnimatedVisibility(
+                visible = singleAlertBanner != null,
+                enter = expandVertically(animationSpec = spring(dampingRatio = 0.85f, stiffness = 400f)) + fadeIn(tween(180)),
+                exit = shrinkVertically(animationSpec = tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+            ) {
                 singleAlertBanner?.let { (bgColor, title, subtitle) ->
                     Card(
                         shape = RoundedCornerShape(12.dp),
@@ -292,6 +320,8 @@ fun Stage2ActiveHighwayCockpitOverlay(
         // Map Layers Popup Menu
         AnimatedVisibility(
             visible = uiState.showLayerMenu,
+            enter = scaleIn(initialScale = 0.92f, animationSpec = tween(180, easing = FastOutSlowInEasing)) + fadeIn(tween(160)),
+            exit = scaleOut(targetScale = 0.92f, animationSpec = tween(140)) + fadeOut(tween(140)),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 110.dp, end = 16.dp)
@@ -334,6 +364,11 @@ fun Stage2ActiveHighwayCockpitOverlay(
         }
 
         // OLED Dark-Glass Circular Speedometer Dial + V2V Dot
+        val speedRingColor by animateColorAsState(
+            targetValue = if (uiState.speedKmh > 80f) HearWayPalette.ThreatRed else accentBlue,
+            animationSpec = tween(durationMillis = 260),
+            label = "speedRingColor"
+        )
         Surface(
             shape = CircleShape,
             color = if (isNight) Color(0xFF060911) else Color.White,
@@ -344,7 +379,7 @@ fun Stage2ActiveHighwayCockpitOverlay(
                 .size(76.dp)
                 .border(
                     width = 3.dp,
-                    color = if (uiState.speedKmh > 80f) HearWayPalette.ThreatRed else accentBlue,
+                    color = speedRingColor,
                     shape = CircleShape
                 )
         ) {

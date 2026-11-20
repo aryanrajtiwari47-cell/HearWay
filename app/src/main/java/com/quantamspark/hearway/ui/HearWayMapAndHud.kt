@@ -27,6 +27,7 @@ import com.quantamspark.hearway.core.network.V2vBeaconDto
 import com.quantamspark.hearway.core.sensors.ZeroTouchAnomalyAndV2vEngine
 import com.quantamspark.hearway.ui.viewmodel.NearbyPeerVehicleUiModel
 import org.maplibre.android.MapLibre
+import org.maplibre.android.annotations.Icon
 import org.maplibre.android.annotations.IconFactory
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
@@ -268,6 +269,7 @@ fun HearWayLiveMapCanvas(
     val trafficPolylinesList = remember { mutableListOf<Polyline>() }
     val hazardMarkersList = remember { mutableListOf<Marker>() }
     val markerToHazardMap = remember { mutableMapOf<Long, EvaluatedHazardUiModel>() }
+    val cachedCompactPinIcons = remember { mutableMapOf<Int, Icon>() }
     val peerVehicleMarkersList = remember { mutableListOf<Marker>() }
 
     val safeLat = if (abs(carLat) < 0.001 && abs(carLon) < 0.001) 30.6731 else carLat
@@ -404,13 +406,17 @@ fun HearWayLiveMapCanvas(
                 .tilt(mapLayerMode.defaultPitch)
                 .bearing(carBearing.toDouble())
                 .build()
-            map.easeCamera(CameraUpdateFactory.newCameraPosition(camPos), 250)
+            map.easeCamera(CameraUpdateFactory.newCameraPosition(camPos), 320)
         }
     }
 
-    // Update Hazard Pins only when hazard list or nearest pin distance changes
-    val nearestDistRounded = evaluatedHazards.firstOrNull()?.distanceMeters?.roundToInt() ?: -1
-    LaunchedEffect(mapInstance, evaluatedHazards.size, nearestDistRounded, styleLoadedEpoch) {
+    // Update Hazard Pins on bucketed distance steps with cached compact pin bitmaps for smooth 60fps driving
+    val nearestDistBucket = evaluatedHazards.firstOrNull()?.distanceMeters?.let { dist ->
+        val step = if (dist <= 150.0) 5 else 10
+        (dist / step).roundToInt() * step
+    } ?: -1
+    val nearestHazardId = evaluatedHazards.firstOrNull()?.entity?.hazardId
+    LaunchedEffect(mapInstance, evaluatedHazards.size, nearestHazardId, nearestDistBucket, styleLoadedEpoch) {
         val map = mapInstance ?: return@LaunchedEffect
         if (styleLoadedEpoch == 0) return@LaunchedEffect
 
@@ -419,20 +425,34 @@ fun HearWayLiveMapCanvas(
         markerToHazardMap.clear()
 
         val iconFactory = IconFactory.getInstance(context)
-        val nearestId = evaluatedHazards.firstOrNull()?.entity?.hazardId
 
         evaluatedHazards.forEach { hazard ->
-            val showExpandedPill = hazard.entity.hazardId == nearestId
-            val pinBitmap = createHazardPinBitmap(
-                colorInt = hazard.tier.androidHexColor,
-                titleText = hazard.cleanTitle,
-                distanceText = "${hazard.distanceMeters.roundToInt()} m ahead",
-                showExpandedPill = showExpandedPill
-            )
+            val showExpandedPill = hazard.entity.hazardId == nearestHazardId
+            val markerIcon = if (!showExpandedPill) {
+                cachedCompactPinIcons.getOrPut(hazard.tier.androidHexColor) {
+                    iconFactory.fromBitmap(
+                        createHazardPinBitmap(
+                            colorInt = hazard.tier.androidHexColor,
+                            titleText = hazard.cleanTitle,
+                            distanceText = "",
+                            showExpandedPill = false
+                        )
+                    )
+                }
+            } else {
+                iconFactory.fromBitmap(
+                    createHazardPinBitmap(
+                        colorInt = hazard.tier.androidHexColor,
+                        titleText = hazard.cleanTitle,
+                        distanceText = "${hazard.distanceMeters.roundToInt()} m ahead",
+                        showExpandedPill = true
+                    )
+                )
+            }
             val marker = map.addMarker(
                 MarkerOptions()
                     .position(LatLng(hazard.entity.latitude, hazard.entity.longitude))
-                    .icon(iconFactory.fromBitmap(pinBitmap))
+                    .icon(markerIcon)
             )
             hazardMarkersList.add(marker)
             markerToHazardMap[marker.id] = hazard

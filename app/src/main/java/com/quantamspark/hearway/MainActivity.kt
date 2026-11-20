@@ -10,9 +10,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -244,7 +252,16 @@ fun HearWayGoogleMapsRoot(
             )
         }
 
-        when (uiState.stage) {
+        AnimatedContent(
+            targetState = uiState.stage,
+            transitionSpec = {
+                (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.985f, animationSpec = tween(220, easing = FastOutSlowInEasing)))
+                    .togetherWith(fadeOut(tween(150)))
+            },
+            label = "stageTransition"
+        ) { currentStage ->
+            when (currentStage) {
             NavigationStage.ROUTE_PREVIEW_PRECACHE -> {
                 Stage1DestinationAndPreCacheOverlay(
                     uiState = uiState,
@@ -390,12 +407,13 @@ fun HearWayGoogleMapsRoot(
                     onSkip = { viewModel.completeOnboarding() }
                 )
             }
+            }
         }
 
         AnimatedVisibility(
             visible = uiState.isSearchSheetExpanded,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = slideInVertically(animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f)) { it / 6 } + fadeIn(tween(200)),
+            exit = slideOutVertically(animationSpec = tween(170, easing = FastOutSlowInEasing)) { it / 6 } + fadeOut(tween(150))
         ) {
             InteractiveDestinationSearchModal(
                 query = uiState.searchQuery,
@@ -417,8 +435,8 @@ fun HearWayGoogleMapsRoot(
         AnimatedVisibility(
             visible = uiState.activeCriticalAlertHazard != null &&
                 uiState.stage == NavigationStage.ACTIVE_DRIVING_COCKPIT,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = slideInVertically(animationSpec = spring(dampingRatio = 0.82f, stiffness = 400f)) { it / 2 } + fadeIn(tween(180)),
+            exit = slideOutVertically(animationSpec = tween(180, easing = FastOutSlowInEasing)) { it / 2 } + fadeOut(tween(150)),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             uiState.activeCriticalAlertHazard?.let { criticalHazard ->
@@ -441,8 +459,8 @@ fun HearWayGoogleMapsRoot(
 
         AnimatedVisibility(
             visible = uiState.showReportBottomSheet,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = slideInVertically(animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f)) { it / 5 } + fadeIn(tween(200)),
+            exit = slideOutVertically(animationSpec = tween(170, easing = FastOutSlowInEasing)) { it / 5 } + fadeOut(tween(150))
         ) {
             ReportAnomalyAndV2vModal(
                 targetLat = uiState.pendingReportLat,

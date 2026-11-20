@@ -1,13 +1,17 @@
 package com.quantamspark.hearway.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -199,21 +203,37 @@ fun Stage1DestinationAndPreCacheOverlay(
 ) {
     var isSheetExpanded by remember { mutableStateOf(false) }
 
-    // Smooth 60 FPS animation for bottom sheet height & floating controls clearance
+    // Smooth spring animation for bottom sheet height & floating controls clearance
     val sheetPeekHeight = 104.dp
     val sheetExpandedHeight = 420.dp
     val animatedSheetHeight by animateDpAsState(
         targetValue = if (isSheetExpanded) sheetExpandedHeight else sheetPeekHeight,
-        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f),
         label = "sheetHeight"
     )
 
     val isNight = uiState.nightModeOledEnabled
-    val cardBg = if (isNight) Color(0xFF0B1120) else Color.White
+    val cardBg by animateColorAsState(
+        targetValue = if (isNight) Color(0xFF0B1120) else Color.White,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "stage1CardBg"
+    )
     val cardBorder = if (isNight) BorderStroke(1.dp, Color(0xFF1E293B)) else null
-    val primaryText = if (isNight) Color(0xFFE2E8F0) else HearWayPalette.TextPrimary
-    val secondaryText = if (isNight) Color(0xFF94A3B8) else HearWayPalette.TextSecondary
-    val accentBlue = if (isNight) Color(0xFF0369A1) else HearWayPalette.BrandBlue
+    val primaryText by animateColorAsState(
+        targetValue = if (isNight) Color(0xFFE2E8F0) else HearWayPalette.TextPrimary,
+        animationSpec = tween(durationMillis = 240),
+        label = "stage1PrimaryText"
+    )
+    val secondaryText by animateColorAsState(
+        targetValue = if (isNight) Color(0xFF94A3B8) else HearWayPalette.TextSecondary,
+        animationSpec = tween(durationMillis = 240),
+        label = "stage1SecondaryText"
+    )
+    val accentBlue by animateColorAsState(
+        targetValue = if (isNight) Color(0xFF0369A1) else HearWayPalette.BrandBlue,
+        animationSpec = tween(durationMillis = 240),
+        label = "stage1AccentBlue"
+    )
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Top Floating Search Bar & Clean 3-Chip Strip
@@ -486,8 +506,8 @@ fun Stage1DestinationAndPreCacheOverlay(
         // Map Layers Popup Menu
         AnimatedVisibility(
             visible = uiState.showLayerMenu,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = scaleIn(initialScale = 0.92f, animationSpec = tween(180, easing = FastOutSlowInEasing)) + fadeIn(tween(160)),
+            exit = scaleOut(targetScale = 0.92f, animationSpec = tween(140)) + fadeOut(tween(140)),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 16.dp, bottom = animatedSheetHeight + 180.dp)
@@ -544,7 +564,7 @@ fun Stage1DestinationAndPreCacheOverlay(
                 .padding(horizontal = 14.dp)
                 .padding(top = 8.dp, bottom = 12.dp)
                 .align(Alignment.BottomCenter)
-                .animateContentSize(animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)),
+                .animateContentSize(animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f)),
             shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 16.dp, bottomEnd = 16.dp),
             colors = CardDefaults.cardColors(containerColor = cardBg),
             border = cardBorder,
